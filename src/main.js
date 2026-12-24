@@ -1,6 +1,6 @@
 import { ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
 import { h, icon } from './dom.js';
-import { createFeed, isClip } from './feed.js';
+import { createFeed } from './feed.js';
 import { createGlobe } from './globe.js';
 import { createCameraLayer } from './layers/cameras.js';
 import { createPoliceLayer } from './layers/police.js';
@@ -44,19 +44,24 @@ function toast(message) {
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, 5000);
 }
 
-async function loadData(name, key = name) {
+// parse throws on a file it cannot use, so a bad one never stops the page.
+async function loadData(name, label, parse) {
   try {
     const res = await fetch(`./data/${name}.json`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json())[key];
+    return parse((await res.json())[name]);
   } catch (err) {
     console.error(name, err);
-    toast(`Could not load ${name}.`);
+    toast(`Could not load ${label}.`);
     return [];
   }
 }
 
-const data = Promise.all([loadData('cameras', 'sources'), loadData('satellites')]);
+const orbits = (list) => {
+  if (!list.every((entry) => entry?.omm)) throw new Error('unknown format');
+  return list;
+};
+const data = Promise.all([loadData('sources', 'cameras', unpackCameras), loadData('satellites', 'satellites', orbits)]);
 let globe;
 try {
   globe = createGlobe($('globe'), $('credits'));
@@ -69,8 +74,7 @@ globe.scene.canvas.addEventListener('webglcontextlost', () => {
     h('p', {}, 'The 3D view stopped. Your device may be low on memory.'),
     h('button', { type: 'button', textContent: 'Reload', onclick: () => location.reload() })));
 });
-const [sources, satellites] = await data;
-const cameras = unpackCameras(sources);
+const [cameras, satellites] = await data;
 const cameraById = new Map(cameras.map((c) => [c.id, c]));
 const roadLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'road'), { live: '#54e0a0', still: '#f3c365' });
 const natureLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'nature'), { live: '#2ec4d6', still: '#2ec4d6' });
@@ -175,7 +179,7 @@ function openCamera(camera, { fly = false } = {}) {
     b.setAttribute('aria-pressed', view === camera);
     return b;
   })) : null;
-  showCard(camera.name, camera.place, feed.el, switcher, camera.video && !isClip(camera) ? meter.el : null, row('Source', camera.source),
+  showCard(camera.name, camera.place, feed.el, switcher, camera.video ? meter.el : null, row('Source', camera.source),
     h('div', { className: 'actions' }, button('Zoom to it', () => globe.flyTo(camera.lon, camera.lat, 1800)), wallBtn, saveBtn));
   layerOf(camera).select(camera.id);
   history.replaceState(null, '', `#cam=${encodeURIComponent(camera.id)}`);
@@ -295,16 +299,37 @@ function trafficPanel() {
 
 /* ---------- video wall ---------- */
 const wall = new Map();
+// Saved ids that are not in today's list are kept for when their camera comes back.
+const absent = store.get('wall').filter((id) => !cameraById.has(id));
+
+const wallFeed = (camera, live) => createFeed(camera, { live, scan: !phone, onPolice: (_, score) => onPolice(camera, score) });
+// A camera with no still picture shows nothing until it is the one playing.
+const isWaiting = (entry) => !entry.live && Boolean(entry.camera.video) && !entry.camera.image;
+const labelTile = (entry) => { entry.open.ariaLabel = `${isWaiting(entry) ? 'Play' : 'Open'} ${entry.camera.name}`; };
+
+function setLive(entry, live) {
+  entry.feed.destroy();
+  entry.feed = wallFeed(entry.camera, live);
+  entry.live = live;
+  entry.tile.prepend(entry.feed.el);
+  labelTile(entry);
+}
+
+function playTile(entry) {
+  for (const other of wall.values()) if (other.live) setLive(other, false);
+  setLive(entry, true);
+}
 
 function addToWall(camera) {
-  const live = [...wall.values()].filter((entry) => entry.live).length < WALL_LIVE;
-  const feed = createFeed(camera, { live, scan: !phone, onPolice: (_, score) => onPolice(camera, score) });
-  const tile = h('figure', {}, feed.el, h('figcaption', {}, camera.name),
-    h('button', { type: 'button', className: 'open', ariaLabel: `Open ${camera.name}`, onclick: () => openCamera(camera, { fly: true }) }),
+  const live = Boolean(camera.video) && [...wall.values()].filter((entry) => entry.live).length < WALL_LIVE;
+  const entry = { camera, live, feed: wallFeed(camera, live) };
+  entry.open = h('button', { type: 'button', className: 'open', onclick: () => (isWaiting(entry) ? playTile(entry) : openCamera(camera, { fly: true })) });
+  entry.tile = h('figure', {}, entry.feed.el, h('figcaption', {}, camera.name), entry.open,
     h('button', { type: 'button', className: 'x', ariaLabel: `Remove ${camera.name} from wall`, textContent: '×', onclick: () => toggleWall(camera.id) }));
-  wall.set(camera.id, { feed, tile, live: live && Boolean(camera.video) });
-  if (flagged.has(camera.id)) tile.setAttribute('data-police', '');
-  wallEl.append(tile);
+  labelTile(entry);
+  wall.set(camera.id, entry);
+  if (flagged.has(camera.id)) entry.tile.setAttribute('data-police', '');
+  wallEl.append(entry.tile);
   wallEl.hidden = false;
 }
 
@@ -315,12 +340,14 @@ function toggleWall(id) {
     entry.tile.remove();
     wall.delete(id);
     wallEl.hidden = wall.size === 0;
+    const next = entry.live && [...wall.values()].find(isWaiting);
+    if (next) setLive(next, true);
   } else if (wall.size >= WALL_MAX) {
     toast(`The wall holds ${WALL_MAX} cameras. Remove one first.`);
   } else {
     addToWall(cameraById.get(id));
   }
-  store.set('wall', [...wall.keys()]);
+  store.set('wall', [...wall.keys(), ...absent]);
 }
 
 /* ---------- saved ---------- */
@@ -352,7 +379,7 @@ const ELSEWHERE = [
   ['EarthCam', 'https://www.earthcam.com/', 'Famous places, live'],
 ];
 const elsewhere = () => h('div', {},
-  h('p', { className: 'note' }, `${cameras.length.toLocaleString()} cameras from ${sources.length} public sources. More on other sites:`),
+  h('p', { className: 'note' }, `${cameras.length.toLocaleString()} cameras from ${new Set(cameras.map((c) => c.sourceId)).size} public sources. More on other sites:`),
   h('ul', {}, ...ELSEWHERE.map(([name, href, about]) =>
     h('li', {}, h('a', { href, target: '_blank', rel: 'noopener' }, name, h('small', {}, about))))));
 
@@ -471,14 +498,16 @@ if (phone) {
   addEventListener('pagehide', settled);
 }
 const openLinked = () => {
-  const linked = cameraById.get(new URLSearchParams(location.hash.slice(1)).get('cam'));
+  const id = new URLSearchParams(location.hash.slice(1)).get('cam');
+  const linked = cameraById.get(id);
   if (linked) openCamera(linked, { fly: true });
+  else if (id && cameras.length) toast('That camera is no longer listed.');
 };
 if (died) {
   toast('The last visit stopped unexpectedly, so your wall was left closed.');
 } else {
-  for (const id of store.get('wall').slice(0, WALL_MAX)) {
-    if (cameraById.has(id)) addToWall(cameraById.get(id));
+  for (const id of store.get('wall').filter((id) => cameraById.has(id)).slice(0, WALL_MAX)) {
+    addToWall(cameraById.get(id));
   }
   openLinked();
 }

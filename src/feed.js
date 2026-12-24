@@ -12,7 +12,7 @@ export const isClip = (camera) => Boolean(camera.video?.endsWith('.mp4'));
 // onPolice(status, score) follows the check for blue flashing lights. status is
 // 'waiting', 'learning', 'watching' or 'unavailable'; score is 0..1 while watching.
 export function createFeed(camera, { onPolice = () => {}, scan = true, live = true, controls = false } = {}) {
-  const state = h('span', { className: 'state', textContent: 'Connecting' });
+  const state = h('span', { className: 'state', textContent: camera.image || (live && camera.video) ? 'Connecting' : 'Tap to play' });
   const el = h('div', { className: camera.fit === 'contain' ? 'feed whole' : 'feed' }, state);
   let dead = false;
   let playing = false;

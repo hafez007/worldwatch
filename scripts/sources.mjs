@@ -5,6 +5,7 @@
 // that can fail on their own.
 import { createHash } from 'node:crypto';
 import { clean, inBox, mediaUrl, normalizeCaltrans } from './normalize.mjs';
+import { STATES as STATE_NAMES } from '../src/states.js';
 import { MORE_SOURCES } from './sources-more.mjs';
 
 const DAY = 24 * 60 * 60_000;
@@ -54,7 +55,7 @@ export const parse = {
   rivers: (json, now = Date.now()) => json
     .filter((c) => c.hideCam === false && now - Date.parse(c.newestImageDT) < DAY && c.smallDir)
     .map((c) => ({
-      id: `usgs-${c.camId}`, name: clean(c.camName), place: `River camera, ${c.stateAbrv ?? 'United States'}`,
+      id: `usgs-${c.camId}`, name: clean(c.camName), place: `River camera, ${STATE_NAMES[c.stateAbrv] ?? 'United States'}`,
       lat: num(c.lat), lon: num(c.lng), image: mediaUrl(`${c.smallDir}${c.camId}_newest.jpg`),
     })),
 
@@ -104,10 +105,10 @@ export const SOURCES = [
   { id: 'usgs', name: 'U.S. Geological Survey', kind: 'nature', refresh: 900, box: [-15, -180, 72, 180], load: async (get) => parse.rivers(await get.json('https://api.waterdata.usgs.gov/nims/v0/cameras')) },
   { id: 'volcano', name: 'USGS Volcano Hazards Program', kind: 'nature', refresh: 600, load: async (get) => parse.volcanoes(await get.json('https://volcview.wr.usgs.gov/ashcam-api/webcamApi/webcams')) },
   { id: 'buoy', name: 'NOAA National Data Buoy Center', kind: 'nature', refresh: 1800, fit: 'contain', load: async (get) => parse.buoys(await get.json('https://www.ndbc.noaa.gov/buoycams.php')) },
-  { id: 'wa', name: 'Washington State DOT', kind: 'road', refresh: 300, box: [45, -125, 49.5, -116.5], load: async (get) => parse.washington(await get.json('https://data.wsdot.wa.gov/travelcenter/Cameras.json', 'windows-1252')) },
+  { id: 'wa', checkAll: true, name: 'Washington State DOT', kind: 'road', refresh: 300, box: [45, -125, 49.5, -116.5], load: async (get) => parse.washington(await get.json('https://data.wsdot.wa.gov/travelcenter/Cameras.json', 'windows-1252')) },
   { id: 'de', name: 'Delaware DOT', kind: 'road', box: [38, -76, 40, -74.9], load: async (get) => parse.delaware(await get.json('https://tmc.deldot.gov/json/videocamera.json')) },
   ...Object.entries(STATES).map(([state, [id, name]]) => ({
-    id, name: `${name}, list by OpenTrafficCamMap`, kind: 'road', refresh: 120, box: US, checkAll: id === 'hi' || id === 'tn',
+    id, name: `${name}, list by OpenTrafficCamMap`, kind: 'road', refresh: 120, box: US, checkAll: ['hi', 'tn', 'ky', 'oh'].includes(id),
     load: async (get) => parseOpenTraffic((await get.json(OPEN_TRAFFIC))[state] ?? {}, id, state),
   })),
 ];

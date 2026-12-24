@@ -7,6 +7,7 @@ import { createPoliceLayer } from './layers/police.js';
 import { createSatelliteLayer } from './layers/satellites.js';
 import { createTrafficLayer } from './layers/traffic.js';
 import { createWeatherLayer } from './layers/weather.js';
+import { createSearch } from './search.js';
 import { unpackCameras } from './unpack.js';
 
 const WALL_MAX = 6;
@@ -77,7 +78,7 @@ globe.scene.canvas.addEventListener('webglcontextlost', () => {
 const [cameras, satellites] = await data;
 const cameraById = new Map(cameras.map((c) => [c.id, c]));
 const roadLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'road'), { live: '#54e0a0', still: '#f3c365' });
-const natureLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'nature'), { live: '#2ec4d6', still: '#2ec4d6' });
+const natureLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'nature'), { live: '#ff8fc7', still: '#ff8fc7' });
 const layerOf = (camera) => (camera.kind === 'nature' ? natureLayer : roadLayer);
 const satelliteLayer = createSatelliteLayer(globe.scene, satellites);
 const weatherLayer = createWeatherLayer(globe, toast);
@@ -100,7 +101,7 @@ const trafficLayer = createTrafficLayer(globe, {
 /* ---------- layer dock ---------- */
 const LAYERS = [
   ['camera', 'Roads', '#54e0a0', true, roadLayer.setVisible],
-  ['nature', 'Nature', '#2ec4d6', true, natureLayer.setVisible],
+  ['nature', 'Nature', '#ff8fc7', true, natureLayer.setVisible],
   ['traffic', 'Traffic', '#ff6b5e', false, trafficLayer.setVisible],
   ['police', 'Police', '#7da2ff', true, policeLayer.setVisible],
   ['weather', 'Weather', '#6fb7ff', false, weatherLayer.setVisible],
@@ -125,6 +126,15 @@ for (const [name, label, tint, , apply] of LAYERS) {
   dock.append(button);
   sync();
 }
+
+/* ---------- title and colour guide ---------- */
+$('intro').append(h('h1', {}, 'Worldwatch'),
+  h('p', {}, cameras.length ? `${cameras.length.toLocaleString()} public cameras across the USA` : 'Public cameras across the USA'),
+  h('ul', {}, ...[['#54e0a0', 'Live video'], ['#f3c365', 'Road picture'], ['#ff8fc7', 'Nature'], ['#7da2ff', 'Police, California']].map(([color, label]) => {
+    const dot = h('i');
+    dot.style.background = color;
+    return h('li', {}, dot, label);
+  })));
 
 /* ---------- info card ---------- */
 let closeCard = () => {};
@@ -158,6 +168,7 @@ function startCard() {
 }
 
 function openCamera(camera, { fly = false } = {}) {
+  const replacing = location.hash.startsWith('#cam=');
   startCard();
   const meter = createMeter(camera);
   const feed = createFeed(camera, {
@@ -175,15 +186,17 @@ function openCamera(camera, { fly = false } = {}) {
   const views = layerOf(camera).at(camera.id);
   const switcher = views.length > 1 ? h('div', { className: 'views' }, 'Views', ...views.map((view, i) => {
     const b = button(String(i + 1), () => openCamera(view));
-    b.title = view.name;
+    b.title = b.ariaLabel = view.name;
     b.setAttribute('aria-pressed', view === camera);
     return b;
   })) : null;
   showCard(camera.name, camera.place, feed.el, switcher, camera.video ? meter.el : null, row('Source', camera.source),
     h('div', { className: 'actions' }, button('Zoom to it', () => globe.flyTo(camera.lon, camera.lat, 1800)), wallBtn, saveBtn));
   layerOf(camera).select(camera.id);
-  history.replaceState(null, '', `#cam=${encodeURIComponent(camera.id)}`);
-  if (fly) globe.flyTo(camera.lon, camera.lat, 9000);
+  // Opening adds a step, so the Back button closes the card instead of leaving the site.
+  history[replacing ? 'replaceState' : 'pushState'](null, '', `#cam=${encodeURIComponent(camera.id)}`);
+  // A buoy up close is a dot on empty water, so stay high enough to see a coast.
+  if (fly) globe.flyTo(camera.lon, camera.lat, camera.sourceId === 'buoy' ? 700_000 : 9000);
   closeCard = () => {
     feed.destroy();
     layerOf(camera).select(null);
@@ -238,7 +251,7 @@ function createMeter(camera) {
   const label = h('span', { role: 'status' });
   const say = (words) => { if (label.textContent !== words) label.textContent = words; };
   const fill = h('i');
-  const bar = h('div', { className: 'bar', role: 'meter', ariaLabel: 'Police lights', ariaValueMin: '0', ariaValueMax: '100' }, fill);
+  const bar = h('div', { className: 'bar', role: 'meter', ariaLabel: 'Flashing blue lights', ariaValueMin: '0', ariaValueMax: '100' }, fill);
   const el = h('div', { className: 'meter' }, h('div', {}, h('span', {}, 'Cop meter'), label), bar);
   let shown = 0;
   const set = (status, score = 0) => {
@@ -361,8 +374,7 @@ function toggleSaved(id) {
 let panelName = null;
 let lastSearch = '';
 const SEARCH_MAX = 60;
-const squash = (s) => s.toLowerCase().replace(/\b(i|us|sr|hwy)[\s-]+(?=\d)/g, '$1');
-const searchText = new Map(cameras.map((c) => [c, squash(`${c.name} ${c.place}`)]));
+const search = createSearch(cameras);
 const toolButtons = new Map();
 
 function cameraList(items, empty) {
@@ -378,6 +390,7 @@ const ELSEWHERE = [
   ['SkylineWebcams', 'https://www.skylinewebcams.com/', 'Beaches, landmarks and city squares'],
   ['EarthCam', 'https://www.earthcam.com/', 'Famous places, live'],
 ];
+const roadStates = () => [...new Set(cameras.filter((c) => c.kind === 'road').map((c) => c.place.split(', ').pop()))].sort().join(', ');
 const elsewhere = () => h('div', {},
   h('p', { className: 'note' }, `${cameras.length.toLocaleString()} cameras from ${new Set(cameras.map((c) => c.sourceId)).size} public sources. More on other sites:`),
   h('ul', {}, ...ELSEWHERE.map(([name, href, about]) =>
@@ -397,12 +410,10 @@ function setPanel(name) {
     const input = h('input', { type: 'search', value: lastSearch, placeholder: 'Road, river, volcano or place', ariaLabel: 'Search cameras' });
     input.oninput = () => {
       lastSearch = input.value;
-      // "i5", "I-5" and "i 5" should all find I-5, and none of them I-580.
-      const words = squash(input.value).split(/\s+/).filter(Boolean)
-        .map((w) => new RegExp(w.replace(/[^a-z0-9]/g, '\\$&') + (/\d$/.test(w) ? '(?!\\d)' : '')));
-      if (!words.length) return results.replaceChildren(elsewhere());
-      const hits = cameras.filter((c) => words.every((w) => w.test(searchText.get(c))));
-      results.replaceChildren(cameraList(hits.slice(0, SEARCH_MAX), 'No cameras match that.'));
+      if (!lastSearch.trim()) return results.replaceChildren(elsewhere());
+      const hits = search(lastSearch);
+      if (!hits.length) return results.replaceChildren(h('p', { className: 'note' }, `No cameras match that. Road cameras cover ${roadStates()}.`), elsewhere());
+      results.replaceChildren(cameraList(hits.slice(0, SEARCH_MAX)));
       if (hits.length > SEARCH_MAX) results.append(h('p', { className: 'note' }, `Showing ${SEARCH_MAX} of ${hits.length}. Add a word to narrow it down.`));
     };
     panel.replaceChildren(input, results);
@@ -474,12 +485,14 @@ canvas.addEventListener('dblclick', (e) => {
 canvas.addEventListener('pointerleave', () => { tooltip.hidden = true; });
 pointer.setInputAction(({ position }) => {
   const hit = pick(position, matchMedia('(pointer: coarse)').matches ? 24 : 9);
-  if (hit?.type === 'camera') openCamera(hit.camera);
+  // From far out a fingertip covers dozens of cameras, so go closer first.
+  if (hit?.type === 'camera' && phone && globe.scene.camera.positionCartographic.height > 2_000_000) globe.flyTo(hit.camera.lon, hit.camera.lat, 400_000);
+  else if (hit?.type === 'camera') openCamera(hit.camera);
   else if (hit?.type === 'satellite') openSatellite(hit.sat);
   else if (hit?.type === 'incident') openIncident(hit.incident);
 }, ScreenSpaceEventType.LEFT_CLICK);
 canvas.addEventListener('pointerdown', () => spin(false));
-canvas.addEventListener('wheel', () => spin(false), { passive: true });
+canvas.addEventListener('wheel', () => { spin(false); tooltip.hidden = true; }, { passive: true });
 
 /* ---------- layout ---------- */
 // Lets the side column stop above whatever the wall and dock currently take up.
@@ -512,5 +525,6 @@ if (died) {
   openLinked();
 }
 addEventListener('hashchange', openLinked);
+addEventListener('popstate', () => { if (!location.hash) closeCard(); });
 $('loading').dataset.done = '';
 setTimeout(() => $('loading').remove(), 700);

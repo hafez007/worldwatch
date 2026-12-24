@@ -60,7 +60,8 @@ async function works({ image, video }) {
 }
 
 // For sources whose lists keep cameras that stopped: asks about every one and drops missing
-// files, pictures older than three days, and the same "unavailable" card served for many cameras.
+// files, pictures older than three days, and the same "unavailable" card served for many cameras
+// (real photos almost never match to the byte in size).
 // Timeouts, server errors and refusals (often "too many requests") prove nothing about one
 // camera, so those stay.
 export async function dropDead(cameras, now) {
@@ -71,15 +72,15 @@ export async function dropDead(cameras, now) {
       try {
         const res = await fetch(c.image ?? c.video, { method: c.image ? 'HEAD' : 'GET', headers: HEADERS, signal: AbortSignal.timeout(10_000) });
         await res.body?.cancel();
-        facts.set(c, { status: res.status, etag: c.image ? res.headers.get('etag') : null, date: c.image ? Date.parse(res.headers.get('last-modified')) : NaN });
+        facts.set(c, { status: res.status, size: c.image ? res.headers.get('content-length') : null, date: c.image ? Date.parse(res.headers.get('last-modified')) : NaN });
       } catch { /* unknown */ }
     }
   }));
   const copies = new Map();
-  for (const { etag } of facts.values()) if (etag) copies.set(etag, (copies.get(etag) ?? 0) + 1);
+  for (const { size } of facts.values()) if (size) copies.set(size, (copies.get(size) ?? 0) + 1);
   return cameras.filter((c) => {
     const f = facts.get(c);
-    return !f || !([404, 410].includes(f.status) || now - f.date > STALE || copies.get(f.etag) > 3);
+    return !f || !([404, 410].includes(f.status) || now - f.date > STALE || copies.get(f.size) > 5);
   });
 }
 

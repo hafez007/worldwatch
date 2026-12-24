@@ -101,9 +101,9 @@ test('dead cameras are dropped, and doubtful ones stay', async () => {
   const now = Date.now();
   const modified = (days) => ({ 'last-modified': new Date(now - days * DAY).toUTCString() });
   const answers = {
-    good: { headers: { etag: 'a', ...modified(0) } }, plain: {}, gone: { status: 404 }, busy: { status: 503 }, refused: { status: 403 },
+    good: { headers: { 'content-length': '900', ...modified(0) } }, plain: {}, gone: { status: 404 }, busy: { status: 503 }, refused: { status: 403 },
     old: { headers: modified(9) }, stream: { headers: modified(9) },
-    ...Object.fromEntries([1, 2, 3, 4].map((i) => [`card${i}`, { headers: { etag: 'same', ...modified(0) } }])),
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`card${i}`, { headers: { 'content-length': '500', ...modified(0) } }])),
   };
   globalThis.fetch = async (url) => new Response(null, answers[String(url).split('/').pop()]);
   try {

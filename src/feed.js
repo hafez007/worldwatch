@@ -26,6 +26,11 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
     state.toggleAttribute('data-live', isLive);
   };
 
+  // In the card, shape the box like the picture, so nothing (such as its clock) is cut off.
+  const fitTo = (width, height) => {
+    if (controls && camera.fit !== 'contain' && width && height) el.style.aspectRatio = Math.min(2.4, Math.max(1.2, width / height));
+  };
+
   /* ---------- still image ---------- */
   const img = h('img', { alt: `Latest view from ${camera.name}` });
   const loadStill = () => {
@@ -37,13 +42,14 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
   if (camera.image) {
     img.onload = () => {
       img.dataset.ready = '';
+      if (!playing) fitTo(img.naturalWidth, img.naturalHeight);
       if (!playing) setState('Still image');
     };
     img.onerror = () => {
       delete img.dataset.ready;
       if (!playing) setState('Camera unavailable');
     };
-    el.prepend(img);
+    el.prepend(camera.fit === 'contain' ? h('div', { className: 'strip', tabIndex: 0, ariaLabel: 'Wide picture, scroll sideways' }, img) : img);
     loadStill();
     stillTimer = setInterval(loadStill, camera.refresh * 1000);
   }
@@ -133,6 +139,7 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
     video.onplaying = () => {
       clearTimeout(stallTimer);
       setState('Live', true);
+      fitTo(video.videoWidth, video.videoHeight);
       if (playing) return;
       playing = true;
       video.dataset.ready = '';

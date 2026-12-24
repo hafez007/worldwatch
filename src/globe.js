@@ -53,11 +53,14 @@ export function createGlobe(container, creditContainer) {
   globe.tileCacheSize = phone ? 40 : 300;
   globe.preloadSiblings = !phone;
 
-  // If moving the globe stays choppy, trade resolution for speed.
+  // If moving the globe stays choppy, trade resolution for speed. One rough patch is
+  // normal while tiles load, so wait for several in a row and skip the first seconds.
+  const opened = performance.now();
   let moving = false;
   let lastFrame = 0;
   let frames = 0;
   let elapsed = 0;
+  let rough = 0;
   camera.moveStart.addEventListener(() => { moving = true; lastFrame = performance.now(); });
   camera.moveEnd.addEventListener(() => { moving = false; });
   scene.postRender.addEventListener(() => {
@@ -67,12 +70,13 @@ export function createGlobe(container, creditContainer) {
     lastFrame = now;
     frames++;
     if (elapsed < 1500) return;
-    if (frames / elapsed < 0.025 && cap > 1) { // under 25 frames a second
-      cap = cap > 1.5 ? 1.5 : 1;
-      scene.msaaSamples = 1;
-      applyQuality();
-    }
+    rough = frames / elapsed < 0.025 && now - opened > 10_000 ? rough + 1 : 0; // under 25 a second
     frames = elapsed = 0;
+    if (rough < 3 || cap <= 1) return;
+    rough = 0;
+    cap = cap > 1.5 ? 1.5 : 1;
+    scene.msaaSamples = 1;
+    applyQuality();
   });
 
   /* ---------- look ---------- */
@@ -81,10 +85,20 @@ export function createGlobe(container, creditContainer) {
   const night = new ImageryLayer(new UrlTemplateImageryProvider({
     url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
     maximumLevel: 8, credit: 'Night lights: NASA GIBS',
-  }), { dayAlpha: 0, nightAlpha: 1, brightness: 2.6, contrast: 1.1 });
+  }), { dayAlpha: 0, nightAlpha: 1, brightness: 4.6 });
   const labels = esriLayer('Reference/World_Boundaries_and_Places', 'Labels: Esri', 16);
-  widget.imageryLayers.add(night);
-  widget.imageryLayers.add(labels);
+  // Keeps map layers in a fixed order however often they are swapped, with labels on top.
+  const ranks = new Map();
+  const place = (layer, rank) => {
+    const { imageryLayers } = widget;
+    let index = 1;
+    while (index < imageryLayers.length && ranks.get(imageryLayers.get(index)) <= rank) index++;
+    ranks.set(layer, rank);
+    imageryLayers.add(layer, index);
+  };
+  const unplace = (layer) => { ranks.delete(layer); widget.imageryLayers.remove(layer); };
+  place(night, 1);
+  place(labels, 9);
 
   // City lights look right from space, but up close you want to see the streets. Fade between them.
   let nightOn = true;
@@ -95,6 +109,7 @@ export function createGlobe(container, creditContainer) {
     const alpha = nightOn ? t * t * (3 - 2 * t) : 0;
     night.show = alpha > 0;
     night.nightAlpha = alpha;
+    labels.brightness = 1 + alpha * 1.2;
   };
   scene.preRender.addEventListener(updateNight);
 
@@ -135,7 +150,7 @@ export function createGlobe(container, creditContainer) {
 
   camera.setView({ destination: home() });
   return {
-    widget, scene, zoom, setSpin,
+    widget, scene, zoom, setSpin, place, unplace,
     isSpinning: () => spinning,
     flyTo: (lon, lat, height) => fly(Cartesian3.fromDegrees(lon, lat, height)),
     home: () => fly(home()),

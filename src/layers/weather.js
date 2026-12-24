@@ -2,7 +2,7 @@ import { ImageryLayer, UrlTemplateImageryProvider } from 'cesium';
 
 const INDEX = 'https://api.rainviewer.com/public/weather-maps.json';
 
-export function createWeatherLayer(widget, onError) {
+export function createWeatherLayer({ scene, place, unplace }, onError) {
   let layer;
   let path;
   let on = false;
@@ -21,11 +21,12 @@ export function createWeatherLayer(widget, onError) {
         tileWidth: 512, tileHeight: 512, maximumLevel: 7,
         credit: 'Weather data by <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>',
       }), { alpha: 0.7 });
-      widget.imageryLayers.add(next);
-      if (layer) widget.imageryLayers.remove(layer);
+      place(next, 2);
+      const old = layer;
+      if (old) setTimeout(() => unplace(old), 4000); // let the new picture load first
       layer = next;
       path = frame.path;
-      widget.scene.requestRender();
+      scene.requestRender();
     } catch (err) {
       console.error('Weather radar', err);
       if (!layer) onError('Weather radar is unavailable right now.');
@@ -37,7 +38,7 @@ export function createWeatherLayer(widget, onError) {
     setVisible(value) {
       on = value;
       if (layer) layer.show = on;
-      widget.scene.requestRender();
+      scene.requestRender();
       refresh();
     },
   };

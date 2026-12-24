@@ -3,40 +3,45 @@ import { esriLayer } from '../globe.js';
 
 const MAX_HEIGHT = 1_200_000; // no tile requests from space, to protect the free quota
 const REFRESH = 3 * 60_000;
+const tiles = (key, path) =>
+  `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/${path}.png?tileSize=512&key=${encodeURIComponent(key)}`;
 
 // Road lines are free for everyone. Live speeds need a TomTom key.
-export function createTrafficLayer(widget, { getKey, onError }) {
-  const { scene, imageryLayers } = widget;
+export function createTrafficLayer({ scene, place, unplace }, { getKey, onRejected, onError }) {
   const roads = esriLayer('Reference/World_Transportation', 'Roads: Esri', 19, { show: false, alpha: 0.75 });
-  imageryLayers.add(roads);
+  place(roads, 3);
   let flow;
+  let goodKey;
   let on = false;
   let near = false;
 
-  function rebuild() {
-    if (flow) imageryLayers.remove(flow);
-    flow = undefined;
-    const key = getKey();
-    if (!on || !key) return;
-    const provider = new UrlTemplateImageryProvider({
-      url: `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=512&key=${encodeURIComponent(key)}`,
-      tileWidth: 512, tileHeight: 512, maximumLevel: 18, credit: 'Traffic: © TomTom',
-    });
-    let failed = false;
-    provider.errorEvent.addEventListener((error) => {
-      const status = error.error?.statusCode;
-      if (failed || ![401, 403, 429].includes(status)) return;
-      failed = true;
-      onError(status === 429 ? 'TomTom daily limit reached. Live traffic is paused.' : 'TomTom did not accept that key.');
-      rebuildWithout();
-    });
-    flow = new ImageryLayer(provider, { show: near });
-    imageryLayers.add(flow);
-    scene.requestRender();
+  // Map tiles fail silently, so ask for one directly to find out if the key works.
+  async function check(key) {
+    let status = 0;
+    try { ({ status } = await fetch(tiles(key, '0/0/0'))); } catch { /* reported below */ }
+    if (status === 200) return true;
+    if (status === 401 || status === 403) onRejected();
+    else if (status === 429) onError('TomTom limit reached. Live traffic is paused for now.');
+    else onError('Could not get live traffic from TomTom.');
+    return false;
   }
-  function rebuildWithout() {
-    if (flow) imageryLayers.remove(flow);
+
+  async function rebuild() {
+    const key = getKey();
+    if (on && key && key !== goodKey && await check(key)) goodKey = key;
+    const old = flow;
     flow = undefined;
+    if (on && key && key === goodKey) {
+      flow = new ImageryLayer(new UrlTemplateImageryProvider({
+        url: tiles(key, '{z}/{x}/{y}'), tileWidth: 512, tileHeight: 512, maximumLevel: 18, credit: 'Traffic: © TomTom',
+      }), { show: near });
+      place(flow, 4);
+    }
+    if (old) {
+      if (flow) setTimeout(() => unplace(old), 4000); // let the new picture load first
+      else unplace(old);
+    }
+    scene.requestRender();
   }
 
   scene.preRender.addEventListener(() => {
@@ -49,6 +54,6 @@ export function createTrafficLayer(widget, { getKey, onError }) {
   return {
     rebuild,
     isNear: () => near,
-    setVisible(value) { on = value; rebuild(); scene.requestRender(); },
+    setVisible(value) { on = value; rebuild(); },
   };
 }

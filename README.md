@@ -3,7 +3,7 @@
 A 3D globe of public live data: California highway cameras, weather radar and satellites.
 
 - Click a camera dot to watch it. Green dots have live video, amber dots a refreshing still.
-- **Add to wall** pins up to six cameras above the layer bar. **Save** keeps a camera in your saved list. Both stay in your browser.
+- **Add to wall** pins up to six cameras above the layer bar. **Save** keeps a camera in your saved list. Both stay in your browser. Phones play one wall camera live and show stills for the rest, to save memory.
 - Double-click a camera view for full screen.
 - Zoom with the mouse wheel, a trackpad pinch, a double-click, the **+** and **-** buttons or the same keys. Arrow keys pan.
 - **Traffic** draws road lines. Live speeds need a free [TomTom](https://developer.tomtom.com/) key, which you paste into the site and which stays in your browser.
@@ -11,9 +11,9 @@ A 3D globe of public live data: California highway cameras, weather radar and sa
 
 ### Cop meter
 
-Open cameras and cameras on the wall are checked for flashing blue lights, right in the browser. A camera that shows them turns blue on the map for ten minutes.
+The open camera and live cameras on the wall (on phones, just the open camera) are checked for flashing blue lights, right in the browser. A camera that shows them turns blue on the map for ten minutes.
 
-It is a hint, not proof. It only watches cameras you have open, it cannot recognise a police car without its lights on, and blue-looking signals or signs can fool it. On 28 real night clips it raised one false alarm. It caught 27 of 28 when flashes were painted into the same clips; it has not been measured on real police lights.
+It is a hint, not proof. It only watches cameras you have open, it cannot recognise a police car without its lights on, and blue-looking signals or signs can fool it. On 28 real night clips it raised one false alarm. It caught 27 of 28 when parked flashing lights were painted into the same clips, but missed most that were moving. It needs about eight seconds to be sure, and it has not been measured on real police lights.
 
 ## Run it
 

@@ -4,6 +4,7 @@ const MIN = 250;
 const MAX = 45_000_000;
 const EASE = 11; // higher settles faster
 const MAX_LAT = CMath.toRadians(86);
+const NEAR_POLE = CMath.toRadians(72);
 
 // Replaces Cesium's wheel zoom, which moves in small steps and ignores trackpad pinches.
 // Input only changes a target height; each frame glides toward it, holding the
@@ -34,6 +35,9 @@ export function createZoom(scene) {
     if (!anchor) return;
     const now = pick(anchor.point);
     if (!now) return;
+    // Near a pole a small shift is a huge change in longitude, so zoom straight in there.
+    const turn = Math.abs(CMath.negativePiToPi(anchor.ground.longitude - now.longitude));
+    if (Math.abs(latitude) > NEAR_POLE || Math.abs(anchor.ground.latitude) > NEAR_POLE || turn > 0.5) return;
     longitude += CMath.negativePiToPi(anchor.ground.longitude - now.longitude);
     latitude = CMath.clamp(latitude + anchor.ground.latitude - now.latitude, -MAX_LAT, MAX_LAT);
     camera.setView({ destination: Cartesian3.fromRadians(longitude, latitude, height), orientation });
@@ -80,6 +84,10 @@ export function createZoom(scene) {
     const delta = CMath.clamp(e.deltaY * unit * (e.ctrlKey && Math.abs(e.deltaY) < 50 ? 6 : 1), -240, 240);
     by(Math.exp(delta * 0.0032), local(e));
   }, { passive: false });
+
+  // A pinch that lands on a panel should not zoom the whole page. Browser zoom keys still work.
+  document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', (e) => { if (!navigator.maxTouchPoints) e.preventDefault(); });
 
   // Safari on Mac sends its own pinch events instead.
   let scale = 1;

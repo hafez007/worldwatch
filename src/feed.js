@@ -1,27 +1,39 @@
-import { h } from './dom.js';
+import { h, icon } from './dom.js';
 import { createFlashDetector } from './flash.js';
 
-const SCAN_EVERY = 110; // ms
+const SCAN_EVERY = 110; // ms; the detector is tuned for about nine frames a second
+const RETRIES = [2000, 6000, 20_000];
 
 // One camera view: live HLS video when it plays, a refreshing still otherwise.
 // Returns the element plus destroy(), which must be called to stop the network use.
-// onPolice(score) reports 0..1 while live video is being watched for blue flashing lights.
-export function createFeed(camera, { onPolice } = {}) {
+// live: false shows stills only, which keeps phones within their memory limit.
+// onPolice(status, score) follows the check for blue flashing lights. status is
+// 'waiting', 'learning', 'watching' or 'unavailable'; score is 0..1 while watching.
+export function createFeed(camera, { onPolice = () => {}, scan = true, live = true, controls = false } = {}) {
   const state = h('span', { className: 'state', textContent: 'Connecting' });
   const el = h('div', { className: 'feed' }, state);
   let dead = false;
   let playing = false;
   let hls;
-  let timer;
+  let stillTimer;
   let scanTimer;
+  let retryTimer;
+  let stallTimer;
+  let failures = 0;
 
-  const setState = (label, live = false) => {
+  const setState = (label, isLive = false) => {
     state.textContent = label;
-    state.toggleAttribute('data-live', live);
+    state.toggleAttribute('data-live', isLive);
   };
 
+  /* ---------- still image ---------- */
   const img = h('img', { alt: `Latest view from ${camera.name}` });
-  let loadStill = () => {};
+  const loadStill = () => {
+    if (dead || playing || document.hidden || !camera.image) return;
+    const url = new URL(camera.image);
+    url.searchParams.set('t', Date.now());
+    img.src = url.href;
+  };
   if (camera.image) {
     img.onload = () => {
       img.dataset.ready = '';
@@ -32,87 +44,133 @@ export function createFeed(camera, { onPolice } = {}) {
       if (!playing) setState('Camera unavailable');
     };
     el.prepend(img);
-    loadStill = () => {
-      if (dead || playing || document.hidden) return;
-      const url = new URL(camera.image);
-      url.searchParams.set('t', Date.now());
-      img.src = url.href;
-    };
     loadStill();
-    timer = setInterval(loadStill, camera.refresh * 1000);
+    stillTimer = setInterval(loadStill, camera.refresh * 1000);
   }
 
+  /* ---------- live video ---------- */
   // Faded rather than hidden: browsers refuse to autoplay a video that is not displayed.
   const video = h('video', { muted: true, autoplay: true, playsInline: true, crossOrigin: 'anonymous' });
+  const useVideo = live && Boolean(camera.video);
 
-  const stopVideo = () => {
+  function release() {
     clearInterval(scanTimer);
+    clearTimeout(retryTimer);
+    clearTimeout(stallTimer);
+    video.onerror = null;
     hls?.destroy();
     hls = undefined;
     playing = false;
     delete video.dataset.ready;
     video.removeAttribute('src');
     video.load();
-    if (dead) return;
-    onPolice?.(null);
-    if (camera.image) loadStill();
-    else setState('Camera unavailable');
-  };
+  }
 
-  if (camera.video) {
-    el.insertBefore(video, state);
-    video.oncanplay = () => video.play().catch(() => {});
-    video.onplaying = () => {
-      if (playing) return;
-      playing = true;
-      video.dataset.ready = '';
-      setState('Live', true);
-      if (onPolice) startScan();
-    };
-    startVideo();
+  function fail() {
+    if (dead) return;
+    release();
+    loadStill();
+    if (!camera.image) setState('Camera unavailable');
+    const wait = RETRIES[failures++];
+    onPolice(wait ? 'waiting' : 'unavailable');
+    if (wait) retryTimer = setTimeout(startVideo, wait);
   }
 
   async function startVideo() {
     const { default: Hls } = await import('hls.js/light');
-    if (dead) return;
+    if (dead || hls || document.hidden) return;
     if (Hls.isSupported()) {
       hls = new Hls({ maxBufferLength: 12, backBufferLength: 0, capLevelToPlayerSize: true });
-      hls.on(Hls.Events.ERROR, (_, data) => data.fatal && stopVideo());
+      hls.on(Hls.Events.ERROR, (_, data) => data.fatal && fail());
       hls.loadSource(camera.video);
       hls.attachMedia(video);
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.onerror = () => !dead && playing !== null && stopVideo();
+      video.onerror = fail;
       video.src = camera.video;
     } else {
-      stopVideo();
+      failures = RETRIES.length;
+      fail();
     }
   }
 
   function startScan() {
+    clearInterval(scanTimer);
     const detect = createFlashDetector();
     const canvas = h('canvas', { width: 320, height: 180 });
     const context = canvas.getContext('2d', { willReadFrequently: true });
     let seen = -1;
+    onPolice('learning');
     scanTimer = setInterval(() => {
-      if (document.hidden || video.paused || video.currentTime === seen) return;
+      if (video.paused || video.currentTime === seen) return;
       seen = video.currentTime;
       try {
         context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        onPolice(detect(context.getImageData(0, 0, canvas.width, canvas.height), performance.now()));
+        const score = detect(context.getImageData(0, 0, canvas.width, canvas.height), performance.now());
+        if (score === null) onPolice('learning');
+        else onPolice('watching', score);
       } catch {
-        clearInterval(scanTimer); // the frame is not readable in this browser
-        onPolice(null);
+        clearInterval(scanTimer); // this browser will not let the frame be read
+        onPolice('unavailable');
       }
     }, SCAN_EVERY);
+  }
+
+  // Nobody is watching a hidden tab, so stop downloading and pick up again later.
+  const onVisibility = () => {
+    if (document.hidden) {
+      release();
+      return;
+    }
+    failures = 0;
+    loadStill();
+    onPolice('waiting');
+    startVideo();
+  };
+
+  if (useVideo) {
+    el.insertBefore(video, state);
+    video.oncanplay = () => video.play().catch(() => {});
+    video.onplaying = () => {
+      clearTimeout(stallTimer);
+      setState('Live', true);
+      if (playing) return;
+      playing = true;
+      video.dataset.ready = '';
+      if (scan) startScan();
+    };
+    video.onwaiting = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        if (!playing) return;
+        setState('Reconnecting');
+        stallTimer = setTimeout(fail, 15_000);
+      }, 3000);
+    };
+    // A minute of good video earns a fresh set of retries.
+    video.ontimeupdate = () => { if (failures && video.currentTime > 60) failures = 0; };
+    document.addEventListener('visibilitychange', onVisibility);
+    startVideo();
+  }
+
+  /* ---------- full screen ---------- */
+  const fullScreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen();
+    else if (playing) video.webkitEnterFullscreen?.(); // iPhone only allows this on the video itself
+  };
+  if (controls) {
+    el.append(h('button', { type: 'button', className: 'expand', title: 'Full screen', ariaLabel: 'Full screen', onclick: fullScreen }, icon('full')));
+    el.ondblclick = fullScreen;
   }
 
   return {
     el,
     destroy() {
       dead = true;
-      clearInterval(timer);
-      img.onload = img.onerror = video.onerror = null;
-      stopVideo();
+      clearInterval(stillTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      img.onload = img.onerror = null;
+      release();
       el.remove();
     },
   };

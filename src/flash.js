@@ -19,6 +19,7 @@ export const TUNING = {
   warmup: 3000, // ms spent learning the scene first
 };
 
+// push(frame, time) returns 0..1, or null while it cannot judge the picture.
 export function createFlashDetector(tuning = {}) {
   const T = { ...TUNING, ...tuning };
   const cells = Array.from({ length: CELLS }, () => ({ on: false, changes: [] }));
@@ -43,12 +44,12 @@ export function createFlashDetector(tuning = {}) {
         usual[i] += (excess - usual[i]) * learn;
       }
     }
-    if (time - start < T.warmup) return 0;
+    if (time - start < T.warmup) return null; // still learning
 
     // A scene cut or signal glitch changes much of the picture at once; skip those frames.
     let lit = 0;
     for (const n of counts) if (n >= T.on) lit++;
-    if (lit > CELLS / 6) { since = null; return 0; }
+    if (lit > CELLS / 6) { since = null; return null; }
 
     let best = 0;
     cells.forEach((cell, i) => {

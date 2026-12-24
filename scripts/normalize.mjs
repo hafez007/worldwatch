@@ -6,7 +6,7 @@ const text = (v) => {
 };
 
 // The site is served over HTTPS, so plain http media would be blocked.
-const mediaUrl = (v) => {
+export const mediaUrl = (v) => {
   const s = text(v);
   if (!s) return null;
   try {
@@ -17,6 +17,13 @@ const mediaUrl = (v) => {
     return null;
   }
 };
+
+export const clean = (v) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'")
+  .replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+
+// Rejects missing coordinates and typos that land far from where the source operates.
+export const inBox = ({ lat, lon }, [south, west, north, east]) =>
+  lat >= south && lat <= north && lon >= west && lon <= east && !(lat === 0 && lon === 0);
 
 export function normalizeCaltrans(payload, district) {
   const cameras = [];
@@ -41,10 +48,27 @@ export function normalizeCaltrans(payload, district) {
       image,
       video,
       refresh: minutes > 0 ? Math.max(30, minutes * 60) : 120,
-      source: 'Caltrans',
     });
   }
   return cameras;
+}
+
+// Packs cameras into short rows. Most of the size is repeated text, so each source
+// stores the start its links share once.
+const sharedStart = (urls) => {
+  let start = urls[0] ?? '';
+  for (const url of urls) while (!url.startsWith(start)) start = start.slice(0, -1);
+  return start;
+};
+export function packSource({ id, name, kind, fit }, cameras) {
+  const image = sharedStart(cameras.flatMap((c) => c.image ?? []));
+  const video = sharedStart(cameras.flatMap((c) => c.video ?? []));
+  const cut = (url, start) => (url ? url.slice(start.length) : 0);
+  const place = (n) => Math.round(n * 1e5) / 1e5;
+  return {
+    id, name, kind, fit, image, video,
+    rows: cameras.map((c) => [c.id, c.name, c.place, place(c.lat), place(c.lon), cut(c.image, image), cut(c.video, video), c.refresh ?? 120]),
+  };
 }
 
 export function mergeSatellites(groups) {

@@ -19,7 +19,7 @@ test('maps a camera and upgrades http media to https', () => {
   assert.deepEqual(normalizeCaltrans({ data: [camera()] }, 7), [{
     id: 'ca-7-5', name: 'I-110 : (341) South of I-405', place: 'Gardena, California',
     lat: 33.85, lon: -118.28, image: 'https://example.test/cam.jpg',
-    video: 'https://example.test/cam.m3u8', refresh: 120, source: 'Caltrans',
+    video: 'https://example.test/cam.m3u8', refresh: 120,
   }]);
 });
 

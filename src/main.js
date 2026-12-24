@@ -1,12 +1,13 @@
 import { ScreenSpaceEventHandler, ScreenSpaceEventType } from 'cesium';
 import { h, icon } from './dom.js';
-import { createFeed } from './feed.js';
+import { createFeed, isClip } from './feed.js';
 import { createGlobe } from './globe.js';
 import { createCameraLayer } from './layers/cameras.js';
 import { createPoliceLayer } from './layers/police.js';
 import { createSatelliteLayer } from './layers/satellites.js';
 import { createTrafficLayer } from './layers/traffic.js';
 import { createWeatherLayer } from './layers/weather.js';
+import { unpackCameras } from './unpack.js';
 
 const WALL_MAX = 6;
 const FLAG_MS = 10 * 60_000;
@@ -43,11 +44,11 @@ function toast(message) {
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, 5000);
 }
 
-async function loadData(name) {
+async function loadData(name, key = name) {
   try {
     const res = await fetch(`./data/${name}.json`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json())[name];
+    return (await res.json())[key];
   } catch (err) {
     console.error(name, err);
     toast(`Could not load ${name}.`);
@@ -55,7 +56,7 @@ async function loadData(name) {
   }
 }
 
-const data = Promise.all([loadData('cameras'), loadData('satellites')]);
+const data = Promise.all([loadData('cameras', 'sources'), loadData('satellites')]);
 let globe;
 try {
   globe = createGlobe($('globe'), $('credits'));
@@ -68,9 +69,12 @@ globe.scene.canvas.addEventListener('webglcontextlost', () => {
     h('p', {}, 'The 3D view stopped. Your device may be low on memory.'),
     h('button', { type: 'button', textContent: 'Reload', onclick: () => location.reload() })));
 });
-const [cameras, satellites] = await data;
+const [sources, satellites] = await data;
+const cameras = unpackCameras(sources);
 const cameraById = new Map(cameras.map((c) => [c.id, c]));
-const cameraLayer = createCameraLayer(globe.scene, cameras);
+const roadLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'road'), { live: '#54e0a0', still: '#f3c365' });
+const natureLayer = createCameraLayer(globe.scene, cameras.filter((c) => c.kind === 'nature'), { live: '#2ec4d6', still: '#2ec4d6' });
+const layerOf = (camera) => (camera.kind === 'nature' ? natureLayer : roadLayer);
 const satelliteLayer = createSatelliteLayer(globe.scene, satellites);
 const weatherLayer = createWeatherLayer(globe, toast);
 const policeLayer = createPoliceLayer(globe.scene, toast);
@@ -91,7 +95,8 @@ const trafficLayer = createTrafficLayer(globe, {
 
 /* ---------- layer dock ---------- */
 const LAYERS = [
-  ['camera', 'Cameras', '#54e0a0', true, cameraLayer.setVisible],
+  ['camera', 'Roads', '#54e0a0', true, roadLayer.setVisible],
+  ['nature', 'Nature', '#2ec4d6', true, natureLayer.setVisible],
   ['traffic', 'Traffic', '#ff6b5e', false, trafficLayer.setVisible],
   ['police', 'Police', '#7da2ff', true, policeLayer.setVisible],
   ['weather', 'Weather', '#6fb7ff', false, weatherLayer.setVisible],
@@ -99,7 +104,7 @@ const LAYERS = [
   ['night', 'Night', '#f3c365', true, globe.setNight],
   ['labels', 'Labels', '#ff8f70', true, globe.setLabels],
 ];
-const layersOn = new Set(store.has('layers') ? store.get('layers') : LAYERS.filter((l) => l[3]).map((l) => l[0]));
+const layersOn = new Set(store.has('layers.v2') ? store.get('layers.v2') : LAYERS.filter((l) => l[3]).map((l) => l[0]));
 for (const [name, label, tint, , apply] of LAYERS) {
   let on = layersOn.has(name);
   const button = h('button', { type: 'button' }, icon(name), label);
@@ -109,7 +114,7 @@ for (const [name, label, tint, , apply] of LAYERS) {
     on = !on;
     sync();
     layersOn[on ? 'add' : 'delete'](name);
-    store.set('layers', [...layersOn]);
+    store.set('layers.v2', [...layersOn]);
     if (!on && cardLayer === name) closeCard();
     if (name === 'traffic') onTrafficToggled(on);
   };
@@ -125,7 +130,7 @@ const row = (term, value) => h('dl', { className: 'meta' }, h('dt', {}, term), h
 
 function showCard(title, subtitle, ...body) {
   const close = h('button', { type: 'button', className: 'x', ariaLabel: 'Close', textContent: '×', onclick: () => closeCard() });
-  card.replaceChildren(h('header', {}, h('div', {}, h('h2', {}, title), h('small', {}, subtitle)), close), ...body);
+  card.replaceChildren(h('header', {}, h('div', {}, h('h2', {}, title), h('small', {}, subtitle)), close), ...body.filter(Boolean));
   card.hidden = false;
   card.scrollTop = 0;
   card.focus({ preventScroll: true });
@@ -163,14 +168,21 @@ function openCamera(camera, { fly = false } = {}) {
     saveBtn.textContent = saved.includes(camera.id) ? 'Saved' : 'Save';
   };
   sync();
-  showCard(camera.name, camera.place, feed.el, meter.el, row('Source', camera.source),
+  const views = layerOf(camera).at(camera.id);
+  const switcher = views.length > 1 ? h('div', { className: 'views' }, 'Views', ...views.map((view, i) => {
+    const b = button(String(i + 1), () => openCamera(view));
+    b.title = view.name;
+    b.setAttribute('aria-pressed', view === camera);
+    return b;
+  })) : null;
+  showCard(camera.name, camera.place, feed.el, switcher, camera.video && !isClip(camera) ? meter.el : null, row('Source', camera.source),
     h('div', { className: 'actions' }, button('Zoom to it', () => globe.flyTo(camera.lon, camera.lat, 1800)), wallBtn, saveBtn));
-  cameraLayer.select(camera.id);
+  layerOf(camera).select(camera.id);
   history.replaceState(null, '', `#cam=${encodeURIComponent(camera.id)}`);
   if (fly) globe.flyTo(camera.lon, camera.lat, 9000);
   closeCard = () => {
     feed.destroy();
-    cameraLayer.select(null);
+    layerOf(camera).select(null);
     history.replaceState(null, '', location.pathname + location.search);
     hideCard();
   };
@@ -214,6 +226,9 @@ function openSatellite(sat) {
 /* ---------- police lights ---------- */
 const flagged = new Map();
 
+// Blue lights mean police in California. Elsewhere fire crews and ambulances use them too.
+const lightsLabel = (camera) => (camera.sourceId === 'caltrans' ? 'Possible police lights' : 'Possible emergency lights');
+
 // Reads the live picture for blue flashing lights. It is a hint, not proof.
 function createMeter(camera) {
   const label = h('span', { role: 'status' });
@@ -225,7 +240,7 @@ function createMeter(camera) {
   const set = (status, score = 0) => {
     if (status === 'watching') {
       shown = score > shown ? score : shown * 0.94; // rise at once, fall gently
-      say(shown >= 0.95 ? 'Possible police lights' : shown > 0.5 ? 'Something is flashing' : 'No flashing seen');
+      say(shown >= 0.95 ? lightsLabel(camera) : shown > 0.5 ? 'Something is flashing' : 'No flashing seen');
     } else {
       shown = 0;
       say({ learning: 'Learning the picture', waiting: 'Waiting for live video', unavailable: 'Live video unavailable' }[status]);
@@ -235,7 +250,6 @@ function createMeter(camera) {
     el.toggleAttribute('data-hot', shown >= 0.95);
   };
   set('waiting');
-  if (!camera.video) say('Needs live video');
   return { el, set };
 }
 
@@ -245,13 +259,13 @@ function onPolice(camera, score) {
   clearTimeout(before);
   flagged.set(camera.id, setTimeout(() => {
     flagged.delete(camera.id);
-    cameraLayer.flag(camera.id, false);
+    layerOf(camera).flag(camera.id, false);
     wall.get(camera.id)?.tile.removeAttribute('data-police');
   }, FLAG_MS));
   wall.get(camera.id)?.tile.setAttribute('data-police', '');
   if (before) return;
-  cameraLayer.flag(camera.id, true);
-  toast(`Possible police lights: ${camera.name}`);
+  layerOf(camera).flag(camera.id, true);
+  toast(`${lightsLabel(camera)}: ${camera.name}`);
 }
 
 /* ---------- live traffic key ---------- */
@@ -330,6 +344,18 @@ function cameraList(items, empty) {
     h('li', {}, h('button', { type: 'button', onclick: () => openCamera(c, { fly: true }) }, c.name, h('small', {}, c.place)))));
 }
 
+// Good camera sites whose terms or technology keep them off this map.
+const ELSEWHERE = [
+  ['ALERTCalifornia', 'https://cameras.alertcalifornia.org/', 'Wildfire cameras on California peaks'],
+  ['Windy Webcams', 'https://www.windy.com/webcams', 'Weather, airport and skyline cameras worldwide'],
+  ['SkylineWebcams', 'https://www.skylinewebcams.com/', 'Beaches, landmarks and city squares'],
+  ['EarthCam', 'https://www.earthcam.com/', 'Famous places, live'],
+];
+const elsewhere = () => h('div', {},
+  h('p', { className: 'note' }, `${cameras.length.toLocaleString()} cameras from ${sources.length} public sources. More on other sites:`),
+  h('ul', {}, ...ELSEWHERE.map(([name, href, about]) =>
+    h('li', {}, h('a', { href, target: '_blank', rel: 'noopener' }, name, h('small', {}, about))))));
+
 function setPanel(name) {
   panelName = name;
   for (const key of ['search', 'saved']) toolButtons.get(key)?.setAttribute('aria-pressed', key === name);
@@ -341,19 +367,19 @@ function setPanel(name) {
       cameraList(saved.map((id) => cameraById.get(id)).filter(Boolean), 'Open a camera and press Save to keep it here.'));
   } else if (name === 'search') {
     const results = h('div');
-    const input = h('input', { type: 'search', value: lastSearch, placeholder: 'Freeway, street or city', ariaLabel: 'Search cameras' });
+    const input = h('input', { type: 'search', value: lastSearch, placeholder: 'Road, river, volcano or place', ariaLabel: 'Search cameras' });
     input.oninput = () => {
       lastSearch = input.value;
       // "i5", "I-5" and "i 5" should all find I-5, and none of them I-580.
       const words = squash(input.value).split(/\s+/).filter(Boolean)
         .map((w) => new RegExp(w.replace(/[^a-z0-9]/g, '\\$&') + (/\d$/.test(w) ? '(?!\\d)' : '')));
-      if (!words.length) return results.replaceChildren();
+      if (!words.length) return results.replaceChildren(elsewhere());
       const hits = cameras.filter((c) => words.every((w) => w.test(searchText.get(c))));
       results.replaceChildren(cameraList(hits.slice(0, SEARCH_MAX), 'No cameras match that.'));
       if (hits.length > SEARCH_MAX) results.append(h('p', { className: 'note' }, `Showing ${SEARCH_MAX} of ${hits.length}. Add a word to narrow it down.`));
     };
     panel.replaceChildren(input, results);
-    if (lastSearch) input.oninput();
+    input.oninput();
     input.focus();
     input.select();
   }
@@ -409,7 +435,7 @@ pointer.setInputAction(({ endPosition }) => {
     canvas.style.cursor = hit ? 'pointer' : '';
     tooltip.hidden = !hit;
     if (!hit) return;
-    tooltip.textContent = hit.camera?.name ?? hit.sat?.name ?? hit.incident.type;
+    tooltip.textContent = (hit.camera && (hit.count > 1 ? `${hit.camera.name} (${hit.count} views)` : hit.camera.name)) ?? hit.sat?.name ?? hit.incident.type;
     const left = Math.min(x + 14, innerWidth - tooltip.offsetWidth - 8);
     tooltip.style.transform = `translate(${left}px, ${Math.min(y + 14, innerHeight - 40)}px)`;
   });

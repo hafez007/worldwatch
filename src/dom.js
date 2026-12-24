@@ -11,6 +11,7 @@ export function h(tag, props = {}, ...children) {
 
 const PATHS = {
   camera: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 11 6-3v8l-6-3"/>',
+  nature: '<path d="M3 19 9 8l4 7 2.5-4L21 19zM16 6.5a1.5 1.5 0 1 0 .01 0"/>',
   weather: '<path d="M7 17a4 4 0 1 1 .8-7.9A5.5 5.5 0 0 1 18 11a3 3 0 0 1 0 6z"/>',
   satellite: '<path d="m9 9 6 6M10.5 7.5l6 6-3 3-6-6zM5 6l3-3 3 3-3 3zM13 18l3-3 3 3-3 3zM4 15a5 5 0 0 0 5 5"/>',
   night: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4 7 7 0 0 0 20 14.5z"/>',

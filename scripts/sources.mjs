@@ -5,6 +5,7 @@
 // that can fail on their own.
 import { createHash } from 'node:crypto';
 import { clean, inBox, mediaUrl, normalizeCaltrans } from './normalize.mjs';
+import { MORE_SOURCES } from './sources-more.mjs';
 
 const DAY = 24 * 60 * 60_000;
 const num = (v) => Number.parseFloat(v);
@@ -88,6 +89,7 @@ const US = [17, -180, 72, -60];
 const OPEN_TRAFFIC = 'https://raw.githubusercontent.com/AidanWelch/OpenTrafficCamMap/master/cameras/USA.json';
 
 export const SOURCES = [
+  ...MORE_SOURCES,
   {
     id: 'caltrans', name: 'Caltrans', kind: 'road', box: [32, -125, 42.5, -114],
     parts: Array.from({ length: 12 }, (_, i) => `ca-${i + 1}-`),

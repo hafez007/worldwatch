@@ -9,7 +9,7 @@ const NIGHT_FROM = 900_000;
 const NIGHT_FULL = 5_000_000;
 
 // Portrait screens need more distance to fit the whole planet.
-const home = () => Cartesian3.fromDegrees(-112, 30, 17_000_000 * Math.max(1, 0.65 * innerHeight / innerWidth));
+const home = () => Cartesian3.fromDegrees(-98, 36, 8_500_000 * Math.max(1, 0.65 * innerHeight / innerWidth));
 
 export const esriLayer = (service, credit, maximumLevel, options, extra) =>
   new ImageryLayer(new UrlTemplateImageryProvider({

@@ -4,9 +4,6 @@ import { createFlashDetector } from './flash.js';
 const SCAN_EVERY = 110; // ms; the detector is tuned for about nine frames a second
 const RETRIES = [2000, 6000, 20_000];
 
-// No source has recorded clips now. src/main.js still asks.
-export const isClip = () => false;
-
 // One camera view: live HLS video when it plays, a refreshing still otherwise.
 // Returns the element plus destroy(), which must be called to stop the network use.
 // live: false shows stills only, which keeps phones within their memory limit.

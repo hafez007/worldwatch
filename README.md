@@ -56,6 +56,11 @@ Camera credits, as the site shows them:
 | Kentucky roads | TRIMARC Kentucky, list by OpenTrafficCamMap | OpenTrafficCamMap |
 | Ohio roads | Ohio DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
 | Tennessee roads | Tennessee DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
+| Iowa roads | Iowa Department of Transportation, CC BY 4.0 | [Iowa DOT open data](https://data.iowadot.gov/) |
+| Austin roads | City of Austin, Texas, public domain | [Austin open data](https://data.austintexas.gov/Transportation-and-Mobility/Traffic-Cameras/b4k4-adkb) |
+| National parks | National Park Service | Built-in list, [NPS webcams](https://www.nps.gov/) |
+| Great Lakes | NOAA Great Lakes Environmental Research Laboratory | Built-in list, [GLERL](https://www.glerl.noaa.gov/) |
+| Vegetation | PhenoCam Network, CC BY 4.0 | [PhenoCam](https://phenocam.nau.edu/) |
 
 Buoy and volcano cameras outside the United States, its territories and its waters are left out. A source whose pictures do not load when the data is built falls back to its last published list, or is left out.
 
@@ -71,4 +76,4 @@ Other layers:
 | Imagery and labels | Esri |
 | City lights | NASA GIBS |
 
-Only cameras that a public agency publishes on purpose belong here. To add a source, add a parser and an entry to `scripts/sources.mjs`; the parser returns the same camera fields as the others.
+Only cameras that a public agency or research network publishes on purpose belong here. To add a source, add a parser and an entry to `scripts/sources.mjs` or `scripts/sources-more.mjs`; the parser returns the same camera fields as the others.

@@ -374,7 +374,7 @@ function cameraList(items, empty) {
 // Good camera sites whose terms or technology keep them off this map.
 const ELSEWHERE = [
   ['ALERTCalifornia', 'https://cameras.alertcalifornia.org/', 'Wildfire cameras on California peaks'],
-  ['Windy Webcams', 'https://www.windy.com/webcams', 'Weather, airport and skyline cameras worldwide'],
+  ['Windy Webcams', 'https://www.windy.com/webcams', 'Weather, airport and skyline cameras'],
   ['SkylineWebcams', 'https://www.skylinewebcams.com/', 'Beaches, landmarks and city squares'],
   ['EarthCam', 'https://www.earthcam.com/', 'Famous places, live'],
 ];
@@ -419,7 +419,7 @@ for (const [name, label, onclick] of [
   ['search', 'Search cameras', togglePanel('search')],
   ['saved', 'Saved cameras', togglePanel('saved')],
   ['random', 'Random camera', () => cameras.length && openCamera(cameras[Math.floor(Math.random() * cameras.length)], { fly: true })],
-  ['home', 'Whole globe', () => { spin(false); globe.home(); }],
+  ['home', 'Whole country', () => { spin(false); globe.home(); }],
   ['spin', 'Spin the globe', () => spin(!globe.isSpinning())],
   ['full', 'Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())],
 ]) {

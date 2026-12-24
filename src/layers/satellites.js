@@ -20,7 +20,8 @@ export function createSatelliteLayer(scene, entries) {
     return sat;
   });
 
-  let timer;
+  let on = false;
+  let last = 0;
   let selected;
   const step = () => {
     const now = new Date();
@@ -31,6 +32,12 @@ export function createSatelliteLayer(scene, entries) {
       if (position) sat.point.position = toCartesian(eciToEcf(position, gmst));
     }
     scene.requestRender();
+  };
+  // Move every frame or two so satellites glide instead of ticking once a second.
+  const loop = (time) => {
+    if (!on) return;
+    if (time - last > 30) { last = time; step(); }
+    requestAnimationFrame(loop);
   };
 
   const drawOrbit = () => {
@@ -53,11 +60,13 @@ export function createSatelliteLayer(scene, entries) {
   };
 
   points.show = false;
+  setInterval(() => { if (on && selected && !document.hidden) drawOrbit(); }, 1000);
   return {
-    setVisible(on) {
+    setVisible(value) {
+      const start = value && !on;
+      on = value;
       points.show = on;
-      clearInterval(timer);
-      if (on) { step(); timer = setInterval(() => { step(); drawOrbit(); }, 1000); }
+      if (start) requestAnimationFrame(loop);
       drawOrbit();
       scene.requestRender();
     },

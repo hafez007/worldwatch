@@ -1,0 +1,34 @@
+name: CHP incidents
+# Browsers cannot read CHP's feed directly, so this keeps a trimmed copy on the
+# live-data branch. That branch only ever holds one commit.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  push:
+    branches: [main]
+    paths: [scripts/chp.mjs, scripts/fetch-chp.mjs, .github/workflows/incidents.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: incidents
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: node scripts/fetch-chp.mjs "$RUNNER_TEMP/chp.json"
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout --orphan live-data
+          git rm -rfq .
+          cp "$RUNNER_TEMP/chp.json" .
+          git add chp.json
+          git commit -qm 'Update CHP incidents'
+          git push --force origin live-data

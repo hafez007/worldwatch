@@ -1,61 +1,109 @@
 import {
-  Cartesian3, Color, CreditDisplay, EasingFunction, ImageryLayer, Math as CMath, UrlTemplateImageryProvider, Viewer,
+  Cartesian3, CesiumWidget, Color, CreditDisplay, DiscardMissingTileImagePolicy, EasingFunction, CameraEventType,
+  Cartesian2, ImageryLayer, Math as CMath, UrlTemplateImageryProvider,
 } from 'cesium';
+import { createZoom } from './zoom.js';
 
 const ESRI = 'https://services.arcgisonline.com/ArcGIS/rest/services';
+const NIGHT_FROM = 900_000;
+const NIGHT_FULL = 5_000_000;
+
 // Portrait screens need more distance to fit the whole planet.
 const home = () => Cartesian3.fromDegrees(-112, 30, 17_000_000 * Math.max(1, 0.65 * innerHeight / innerWidth));
-const NIGHT_MIN_HEIGHT = 600_000;
 
-const esri = (service, credit, maximumLevel) =>
+export const esriLayer = (service, credit, maximumLevel, options, extra) =>
   new ImageryLayer(new UrlTemplateImageryProvider({
-    url: `${ESRI}/${service}/MapServer/tile/{z}/{y}/{x}`, maximumLevel, credit,
-  }));
+    url: `${ESRI}/${service}/MapServer/tile/{z}/{y}/{x}`, maximumLevel, credit, ...extra,
+  }), options);
 
 export function createGlobe(container, creditContainer) {
   CreditDisplay.cesiumCredit = undefined;
-  const viewer = new Viewer(container, {
-    baseLayer: esri('World_Imagery', 'Imagery: Esri, Maxar, Earthstar Geographics', 19),
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const widget = new CesiumWidget(container, {
+    baseLayer: esriLayer('World_Imagery', 'Imagery: Esri, Maxar, Earthstar Geographics', 20, {}, {
+      // Past the sharpest real photo Esri sends a "no data" picture; stretch the last good one instead.
+      tileDiscardPolicy: new DiscardMissingTileImagePolicy({
+        missingImageUrl: `${ESRI}/World_Imagery/MapServer/tile/20/0/0`,
+        pixelsToCheck: [[0, 0], [200, 20], [20, 200], [80, 110], [160, 130]].map(([x, y]) => new Cartesian2(x, y)),
+      }),
+    }),
     creditContainer,
-    animation: false, baseLayerPicker: false, fullscreenButton: false, geocoder: false,
-    homeButton: false, infoBox: false, navigationHelpButton: false, sceneModePicker: false,
-    selectionIndicator: false, timeline: false,
-    requestRenderMode: true, maximumRenderTimeChange: 30,
+    useBrowserRecommendedResolution: false,
+    msaaSamples: phone ? 1 : 4,
+    requestRenderMode: true,
+    maximumRenderTimeChange: 30,
   });
-  const { scene, camera } = viewer;
+  const { scene } = widget;
+  const { camera, globe } = scene;
+
+  /* ---------- quality ---------- */
   // Cesium multiplies resolutionScale by devicePixelRatio, so divide it back out.
   // Phones get a lower cap: iOS kills pages whose canvas uses too much memory.
-  const phone = matchMedia('(pointer: coarse)').matches;
-  const dpr = window.devicePixelRatio || 1;
-  viewer.useBrowserRecommendedResolution = false;
-  viewer.resolutionScale = Math.min(dpr, phone ? 1.5 : 2) / dpr;
-  if (phone) {
-    scene.msaaSamples = 1;
-    scene.globe.tileCacheSize = 40;
-  }
-  viewer.screenSpaceEventHandler.removeInputAction(3); // default double-click tracking
-  scene.globe.baseColor = Color.fromCssColorString('#0b1620');
-  scene.screenSpaceCameraController.minimumZoomDistance = 250;
-  scene.screenSpaceCameraController.maximumZoomDistance = 45_000_000;
+  let cap = phone ? 1.5 : 2;
+  const applyQuality = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = Math.min(dpr, cap);
+    widget.resolutionScale = ratio / dpr;
+    // Ask for sharper map tiles on screens that can show them.
+    globe.maximumScreenSpaceError = phone ? 2 : ratio >= 1.5 ? 1.15 : 1.5;
+    scene.requestRender();
+  };
+  applyQuality();
+  window.addEventListener('resize', applyQuality);
+  globe.tileCacheSize = phone ? 40 : 300;
+  globe.preloadSiblings = !phone;
 
+  // If moving the globe stays choppy, trade resolution for speed.
+  let moving = false;
+  let lastFrame = 0;
+  let frames = 0;
+  let elapsed = 0;
+  camera.moveStart.addEventListener(() => { moving = true; lastFrame = performance.now(); });
+  camera.moveEnd.addEventListener(() => { moving = false; });
+  scene.postRender.addEventListener(() => {
+    if (!moving) return;
+    const now = performance.now();
+    elapsed += now - lastFrame;
+    lastFrame = now;
+    frames++;
+    if (elapsed < 1500) return;
+    if (frames / elapsed < 0.025 && cap > 1) { // under 25 frames a second
+      cap = cap > 1.5 ? 1.5 : 1;
+      scene.msaaSamples = 1;
+      applyQuality();
+    }
+    frames = elapsed = 0;
+  });
+
+  /* ---------- look ---------- */
+  globe.baseColor = Color.fromCssColorString('#0b1620');
+  scene.skyAtmosphere.brightnessShift = 0.08;
   const night = new ImageryLayer(new UrlTemplateImageryProvider({
     url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
     maximumLevel: 8, credit: 'Night lights: NASA GIBS',
-  }), { dayAlpha: 0, nightAlpha: 1, brightness: 1.6 });
-  const labels = esri('Reference/World_Boundaries_and_Places', 'Labels: Esri', 16);
-  viewer.imageryLayers.add(night);
-  viewer.imageryLayers.add(labels);
+  }), { dayAlpha: 0, nightAlpha: 1, brightness: 2.6, contrast: 1.1 });
+  const labels = esriLayer('Reference/World_Boundaries_and_Places', 'Labels: Esri', 16);
+  widget.imageryLayers.add(night);
+  widget.imageryLayers.add(labels);
 
-  // City lights look right from space, but up close you want to see the streets.
+  // City lights look right from space, but up close you want to see the streets. Fade between them.
   let nightOn = true;
+  globe.enableLighting = true;
   const updateNight = () => {
-    const show = nightOn && camera.positionCartographic.height > NIGHT_MIN_HEIGHT;
-    if (night.show === show && scene.globe.enableLighting === show) return;
-    night.show = show;
-    scene.globe.enableLighting = show;
-    scene.requestRender();
+    const height = camera.positionCartographic.height;
+    const t = CMath.clamp((height - NIGHT_FROM) / (NIGHT_FULL - NIGHT_FROM), 0, 1);
+    const alpha = nightOn ? t * t * (3 - 2 * t) : 0;
+    night.show = alpha > 0;
+    night.nightAlpha = alpha;
   };
   scene.preRender.addEventListener(updateNight);
+
+  /* ---------- movement ---------- */
+  const controls = scene.screenSpaceCameraController;
+  controls.minimumZoomDistance = 250;
+  controls.maximumZoomDistance = 45_000_000;
+  controls.zoomEventTypes = [CameraEventType.RIGHT_DRAG, CameraEventType.PINCH];
+  const zoom = createZoom(scene);
 
   let spinning = false;
   let last = 0;
@@ -73,20 +121,32 @@ export function createGlobe(container, creditContainer) {
     spinning = on;
   };
 
-  const flyTo = (lon, lat, height) => {
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const fly = (destination) => {
     setSpin(false);
+    zoom.stop();
+    const distance = Cartesian3.distance(camera.positionWC, destination);
     camera.flyTo({
-      destination: Cartesian3.fromDegrees(lon, lat, height),
-      duration: 2.2, easingFunction: EasingFunction.CUBIC_IN_OUT,
+      destination,
+      duration: calm.matches ? 0 : CMath.clamp(0.6 + Math.log10(1 + distance / 1000) * 0.55, 0.8, 3),
+      easingFunction: EasingFunction.CUBIC_IN_OUT,
     });
   };
 
   camera.setView({ destination: home() });
   return {
-    viewer, scene, flyTo, setSpin,
+    widget, scene, zoom, setSpin,
     isSpinning: () => spinning,
-    home: () => { setSpin(false); camera.flyTo({ destination: home(), duration: 2 }); },
-    setNight: (on) => { nightOn = on; updateNight(); },
-    setLabels: (on) => { labels.show = on; scene.requestRender(); },
+    flyTo: (lon, lat, height) => fly(Cartesian3.fromDegrees(lon, lat, height)),
+    home: () => fly(home()),
+    pan(dx, dy) {
+      zoom.stop();
+      const { height } = camera.positionCartographic;
+      const amount = Math.min(height, 12_000_000) * 0.18 / 6_378_137;
+      camera.rotateRight(-dx * amount);
+      camera.rotateUp(-dy * amount);
+    },
+    setNight(on) { nightOn = on; globe.enableLighting = on; scene.requestRender(); },
+    setLabels(on) { labels.show = on; scene.requestRender(); },
   };
 }

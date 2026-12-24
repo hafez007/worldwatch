@@ -2,6 +2,7 @@ import { Cartesian3, Color, NearFarScalar, PointPrimitiveCollection } from 'cesi
 
 const GREEN = Color.fromCssColorString('#54e0a0');
 const AMBER = Color.fromCssColorString('#f3c365');
+const FLAGGED = Color.fromCssColorString('#4d7dff');
 
 // Green dots publish live video, amber dots only a refreshing still.
 export function createCameraLayer(scene, cameras) {
@@ -26,6 +27,12 @@ export function createCameraLayer(scene, cameras) {
   }
   let selected;
   return {
+    flag(id, on) {
+      const point = byId.get(id);
+      if (!point) return;
+      point.color = on ? FLAGGED : point.id.camera.video ? GREEN : AMBER;
+      scene.requestRender();
+    },
     setVisible(on) { points.show = on; scene.requestRender(); },
     select(id) {
       if (selected) style(selected, false);

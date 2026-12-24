@@ -3,10 +3,13 @@ import { h, icon } from './dom.js';
 import { createFeed } from './feed.js';
 import { createGlobe } from './globe.js';
 import { createCameraLayer } from './layers/cameras.js';
+import { createPoliceLayer } from './layers/police.js';
 import { createSatelliteLayer } from './layers/satellites.js';
+import { createTrafficLayer } from './layers/traffic.js';
 import { createWeatherLayer } from './layers/weather.js';
 
 const WALL_MAX = 6;
+const FLAG_MS = 10 * 60_000;
 const $ = (id) => document.getElementById(id);
 const [tools, panel, card, wallEl, dock, tooltip, toastEl] =
   ['tools', 'panel', 'card', 'wall', 'dock', 'tooltip', 'toast'].map($);
@@ -43,16 +46,35 @@ async function loadData(name) {
   }
 }
 
-const globe = createGlobe($('globe'), $('credits'));
-const [cameras, satellites] = await Promise.all([loadData('cameras'), loadData('satellites')]);
+const data = Promise.all([loadData('cameras'), loadData('satellites')]);
+let globe;
+try {
+  globe = createGlobe($('globe'), $('credits'));
+} catch (err) {
+  $('loading').replaceChildren(h('p', {}, 'This browser could not start 3D graphics. Try turning on hardware acceleration.'));
+  throw err;
+}
+globe.scene.canvas.addEventListener('webglcontextlost', () => {
+  toast('The 3D view ran out of memory. Reload the page to bring it back.');
+});
+const [cameras, satellites] = await data;
 const cameraById = new Map(cameras.map((c) => [c.id, c]));
 const cameraLayer = createCameraLayer(globe.scene, cameras);
 const satelliteLayer = createSatelliteLayer(globe.scene, satellites);
-const weatherLayer = createWeatherLayer(globe.viewer, toast);
+const weatherLayer = createWeatherLayer(globe.widget, toast);
+const policeLayer = createPoliceLayer(globe.scene, toast);
+
+// A key typed in here stays in this browser. A key built into the site is public.
+const tomtomKey = () => {
+  try { return localStorage.getItem('worldwatch.tomtom') || import.meta.env.VITE_TOMTOM_KEY || ''; } catch { return import.meta.env.VITE_TOMTOM_KEY || ''; }
+};
+const trafficLayer = createTrafficLayer(globe.widget, { getKey: tomtomKey, onError: toast });
 
 /* ---------- layer dock ---------- */
 const LAYERS = [
   ['camera', 'Cameras', '#54e0a0', true, cameraLayer.setVisible],
+  ['traffic', 'Traffic', '#ff6b5e', false, trafficLayer.setVisible],
+  ['police', 'Police', '#7da2ff', true, policeLayer.setVisible],
   ['weather', 'Weather', '#6fb7ff', false, weatherLayer.setVisible],
   ['satellite', 'Satellites', '#b79cff', false, satelliteLayer.setVisible],
   ['night', 'City lights', '#f3c365', true, globe.setNight],
@@ -63,7 +85,11 @@ for (const [name, label, tint, initial, apply] of LAYERS) {
   const button = h('button', { type: 'button' }, icon(name), label);
   button.style.setProperty('--tint', tint);
   const sync = () => { button.setAttribute('aria-pressed', on); apply(on); };
-  button.onclick = () => { on = !on; sync(); };
+  button.onclick = () => {
+    on = !on;
+    sync();
+    if (name === 'traffic') onTrafficToggled(on);
+  };
   dock.append(button);
   sync();
 }
@@ -81,7 +107,8 @@ function showCard(title, subtitle, ...body) {
 function openCamera(camera, { fly = false } = {}) {
   closeCard();
   setPanel(null);
-  const feed = createFeed(camera);
+  const meter = createMeter(camera);
+  const feed = createFeed(camera, { onPolice: (score) => { meter.set(score); onPolice(camera, score); } });
   const button = (label, onclick) => h('button', { type: 'button', textContent: label, onclick });
   const wallBtn = button('', () => { toggleWall(camera.id); sync(); });
   const saveBtn = button('', () => { toggleSaved(camera.id); sync(); });
@@ -90,7 +117,7 @@ function openCamera(camera, { fly = false } = {}) {
     saveBtn.textContent = saved.includes(camera.id) ? 'Saved' : 'Save';
   };
   sync();
-  showCard(camera.name, camera.place, feed.el, row('Source', camera.source),
+  showCard(camera.name, camera.place, feed.el, meter.el, row('Source', camera.source),
     h('div', { className: 'actions' }, button('Zoom to it', () => globe.flyTo(camera.lon, camera.lat, 1800)), wallBtn, saveBtn));
   feed.el.ondblclick = () => feed.el.requestFullscreen?.();
   cameraLayer.select(camera.id);
@@ -103,6 +130,18 @@ function openCamera(camera, { fly = false } = {}) {
     card.hidden = true;
     closeCard = () => {};
   };
+}
+
+function openIncident(incident) {
+  closeCard();
+  setPanel(null);
+  const updated = policeLayer.updated();
+  showCard(incident.type, [incident.place, incident.area].filter(Boolean).join(', '),
+    row('Reported', incident.time),
+    row('List updated', updated ? updated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Unknown'),
+    row('Source', 'California Highway Patrol'),
+    h('div', { className: 'actions' }, h('button', { type: 'button', textContent: 'Zoom to it', onclick: () => globe.flyTo(incident.lon, incident.lat, 1800) })));
+  closeCard = () => { card.hidden = true; closeCard = () => {}; };
 }
 
 function openSatellite(sat) {
@@ -128,15 +167,82 @@ function openSatellite(sat) {
   };
 }
 
+/* ---------- police lights ---------- */
+const flagged = new Map();
+
+// Reads the live picture for blue flashing lights. It is a hint, not proof.
+function createMeter(camera) {
+  const label = h('span');
+  const fill = h('i');
+  const bar = h('div', { className: 'bar', role: 'meter', ariaLabel: 'Police lights', ariaValueMin: '0', ariaValueMax: '100' }, fill);
+  const el = h('div', { className: 'meter' }, h('div', {}, h('span', {}, 'Cop meter'), label), bar);
+  let shown = 0;
+  const set = (score) => {
+    if (score === null) {
+      shown = 0;
+      label.textContent = camera.video ? 'Waiting for live video' : 'Needs live video';
+    } else {
+      shown = score > shown ? score : shown * 0.94; // rise at once, fall gently
+      label.textContent = shown >= 0.95 ? 'Possible police lights' : shown > 0.4 ? 'Something is flashing' : 'Clear';
+    }
+    fill.style.transform = `scaleX(${shown})`;
+    bar.setAttribute('aria-valuenow', Math.round(shown * 100));
+    el.toggleAttribute('data-hot', shown >= 0.95);
+  };
+  set(null);
+  return { el, set };
+}
+
+function onPolice(camera, score) {
+  if (score !== 1) return;
+  const before = flagged.get(camera.id);
+  clearTimeout(before);
+  flagged.set(camera.id, setTimeout(() => {
+    flagged.delete(camera.id);
+    cameraLayer.flag(camera.id, false);
+    wall.get(camera.id)?.tile.removeAttribute('data-police');
+  }, FLAG_MS));
+  wall.get(camera.id)?.tile.setAttribute('data-police', '');
+  if (before) return;
+  cameraLayer.flag(camera.id, true);
+  toast(`Possible police lights: ${camera.name}`);
+}
+
+/* ---------- live traffic key ---------- */
+function onTrafficToggled(on) {
+  if (!on) { if (panelName === 'traffic') setPanel(null); return; }
+  if (!tomtomKey()) setPanel('traffic');
+  else if (!trafficLayer.isNear()) toast('Zoom in to see traffic.');
+}
+
+function trafficPanel() {
+  const input = h('input', { type: 'password', placeholder: 'TomTom API key', ariaLabel: 'TomTom API key', autocomplete: 'off' });
+  const form = h('form', {}, input, h('div', { className: 'actions' }, h('button', { type: 'submit', textContent: 'Turn on live traffic' })));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const key = input.value.trim();
+    if (!key) return;
+    try { localStorage.setItem('worldwatch.tomtom', key); } catch { toast('This browser is blocking storage, so the key cannot be kept.'); }
+    trafficLayer.rebuild();
+    setPanel(null);
+    if (!trafficLayer.isNear()) toast('Zoom in to see traffic.');
+  };
+  return [h('h2', {}, 'Live traffic'),
+    h('p', { className: 'note' }, 'Road lines are on; zoom in to see them. For green, yellow and red live speeds, paste a free key from ',
+      h('a', { href: 'https://developer.tomtom.com/', target: '_blank', rel: 'noopener' }, 'developer.tomtom.com'), '. It stays in this browser.'),
+    form];
+}
+
 /* ---------- video wall ---------- */
 const wall = new Map();
 
 function addToWall(camera) {
-  const feed = createFeed(camera);
+  const feed = createFeed(camera, { onPolice: (score) => onPolice(camera, score) });
   const tile = h('figure', {}, feed.el, h('figcaption', {}, camera.name),
     h('button', { type: 'button', className: 'open', ariaLabel: `Open ${camera.name}`, onclick: () => openCamera(camera, { fly: true }) }),
     h('button', { type: 'button', className: 'x', ariaLabel: `Remove ${camera.name} from wall`, textContent: '×', onclick: () => toggleWall(camera.id) }));
   wall.set(camera.id, { feed, tile });
+  if (flagged.has(camera.id)) tile.setAttribute('data-police', '');
   wallEl.append(tile);
   wallEl.hidden = false;
 }
@@ -178,7 +284,8 @@ function setPanel(name) {
   for (const key of ['search', 'saved']) toolButtons.get(key)?.setAttribute('aria-pressed', key === name);
   panel.hidden = !name;
   if (name) closeCard();
-  if (name === 'saved') {
+  if (name === 'traffic') panel.replaceChildren(...trafficPanel());
+  else if (name === 'saved') {
     panel.replaceChildren(h('h2', {}, 'Saved cameras'),
       cameraList(saved.map((id) => cameraById.get(id)).filter(Boolean), 'Open a camera and press Save to keep it here.'));
   } else if (name === 'search') {
@@ -213,7 +320,19 @@ for (const [name, label, onclick] of [
   toolButtons.set(name, button);
   tools.append(button);
 }
+const zoomBy = (factor) => { spin(false); globe.zoom.by(factor); };
+for (const [name, label, factor] of [['plus', 'Zoom in', 0.5], ['minus', 'Zoom out', 2]]) {
+  $('zoom').append(h('button', { type: 'button', title: label, ariaLabel: label, onclick: () => zoomBy(factor) }, icon(name)));
+}
+
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 addEventListener('keydown', (e) => {
+  if (e.target.matches('input') || e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.key !== 'Escape') return;
+  }
+  if (e.key === '+' || e.key === '=') zoomBy(0.6);
+  if (e.key === '-' || e.key === '_') zoomBy(1 / 0.6);
+  if (ARROWS[e.key]) { e.preventDefault(); spin(false); globe.pan(...ARROWS[e.key]); }
   if (e.key === 'Escape') { setPanel(null); closeCard(); }
 });
 
@@ -235,16 +354,21 @@ pointer.setInputAction(({ endPosition }) => {
     canvas.style.cursor = hit ? 'pointer' : '';
     tooltip.hidden = !hit;
     if (!hit) return;
-    tooltip.textContent = hit.type === 'camera' ? hit.camera.name : hit.sat.name;
+    tooltip.textContent = hit.camera?.name ?? hit.sat?.name ?? hit.incident.type;
     const left = Math.min(x + 14, innerWidth - tooltip.offsetWidth - 8);
     tooltip.style.transform = `translate(${left}px, ${Math.min(y + 14, innerHeight - 40)}px)`;
   });
 }, ScreenSpaceEventType.MOUSE_MOVE);
+canvas.addEventListener('dblclick', (e) => {
+  const at = globe.zoom.local(e);
+  if (!pick(at, 9)) globe.zoom.by(0.35, at);
+});
 canvas.addEventListener('pointerleave', () => { tooltip.hidden = true; });
 pointer.setInputAction(({ position }) => {
   const hit = pick(position, matchMedia('(pointer: coarse)').matches ? 24 : 9);
   if (hit?.type === 'camera') openCamera(hit.camera);
   else if (hit?.type === 'satellite') openSatellite(hit.sat);
+  else if (hit?.type === 'incident') openIncident(hit.incident);
 }, ScreenSpaceEventType.LEFT_CLICK);
 canvas.addEventListener('pointerdown', () => spin(false));
 canvas.addEventListener('wheel', () => spin(false), { passive: true });
@@ -255,3 +379,5 @@ for (const id of store.get('wall').slice(0, WALL_MAX)) {
 }
 const linked = cameraById.get(new URLSearchParams(location.hash.slice(1)).get('cam'));
 if (linked) openCamera(linked, { fly: true });
+$('loading').dataset.done = '';
+setTimeout(() => $('loading').remove(), 700);

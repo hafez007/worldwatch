@@ -5,6 +5,15 @@ A 3D globe of public live data: California highway cameras, weather radar and sa
 - Click a camera dot to watch it. Green dots have live video, amber dots a refreshing still.
 - **Add to wall** pins up to six cameras above the layer bar. **Save** keeps a camera in your saved list. Both stay in your browser.
 - Double-click a camera view for full screen.
+- Zoom with the mouse wheel, a trackpad pinch, a double-click, the **+** and **-** buttons or the same keys. Arrow keys pan.
+- **Traffic** draws road lines. Live speeds need a free [TomTom](https://developer.tomtom.com/) key, which you paste into the site and which stays in your browser.
+- **Police** shows active California Highway Patrol incidents as blue dots.
+
+### Cop meter
+
+Open cameras and cameras on the wall are checked for flashing blue lights, right in the browser. A camera that shows them turns blue on the map for ten minutes.
+
+It is a hint, not proof. It only watches cameras you have open, it cannot recognise a police car without its lights on, and blue-looking signals or signs can fool it. On 28 real night clips it raised one false alarm. It caught 27 of 28 when flashes were painted into the same clips; it has not been measured on real police lights.
 
 ## Run it
 
@@ -25,11 +34,18 @@ npm run dev
 
 On a free GitHub plan, Pages needs a public repository. The workflow also runs every six hours to refresh the data. If a feed is down, the deploy stops and the last good site stays up. GitHub pauses scheduled workflows after 60 days without activity in a public repository.
 
+To show live traffic speeds to every visitor, add a repository secret named `TOMTOM_KEY`. Anyone can then read that key from the site, so restrict it to your site's address if TomTom lets you.
+
+The **CHP incidents** workflow runs every ten minutes, though GitHub often runs scheduled jobs late. It saves the type, place and time of each incident to the `live-data` branch, and leaves out dispatch notes because they can contain personal details.
+
 ## Data
 
 | Layer | Source |
 | --- | --- |
 | Cameras | [Caltrans CWWP2](https://cwwp2.dot.ca.gov/) |
+| Police incidents | [California Highway Patrol](https://cad.chp.ca.gov/) |
+| Road lines | Esri |
+| Live traffic speeds | [TomTom](https://developer.tomtom.com/), with your own key |
 | Weather radar | [RainViewer](https://www.rainviewer.com/) (free for personal use) |
 | Satellites | [CelesTrak](https://celestrak.org/) |
 | Imagery and labels | Esri |

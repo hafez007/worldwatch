@@ -23,8 +23,16 @@ export function createGlobe(container, creditContainer) {
     requestRenderMode: true, maximumRenderTimeChange: 30,
   });
   const { scene, camera } = viewer;
-  viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+  // Cesium multiplies resolutionScale by devicePixelRatio, so divide it back out.
+  // Phones get a lower cap: iOS kills pages whose canvas uses too much memory.
+  const phone = matchMedia('(pointer: coarse)').matches;
+  const dpr = window.devicePixelRatio || 1;
   viewer.useBrowserRecommendedResolution = false;
+  viewer.resolutionScale = Math.min(dpr, phone ? 1.5 : 2) / dpr;
+  if (phone) {
+    scene.msaaSamples = 1;
+    scene.globe.tileCacheSize = 40;
+  }
   viewer.screenSpaceEventHandler.removeInputAction(3); // default double-click tracking
   scene.globe.baseColor = Color.fromCssColorString('#0b1620');
   scene.screenSpaceCameraController.minimumZoomDistance = 250;

@@ -4,7 +4,8 @@ import { createFlashDetector } from './flash.js';
 const SCAN_EVERY = 110; // ms; the detector is tuned for about nine frames a second
 const RETRIES = [2000, 6000, 20_000];
 
-export const isClip = (camera) => Boolean(camera.video?.endsWith('.mp4'));
+// No source has recorded clips now. src/main.js still asks.
+export const isClip = () => false;
 
 // One camera view: live HLS video when it plays, a refreshing still otherwise.
 // Returns the element plus destroy(), which must be called to stop the network use.
@@ -54,7 +55,6 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
   // Faded rather than hidden: browsers refuse to autoplay a video that is not displayed.
   const video = h('video', { muted: true, autoplay: true, playsInline: true, crossOrigin: 'anonymous' });
   const useVideo = live && Boolean(camera.video);
-  const clip = isClip(camera);
 
   function release() {
     clearInterval(scanTimer);
@@ -80,13 +80,6 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
   }
 
   async function startVideo() {
-    if (clip) { // a short recording that loops, not a stream
-      if (dead || document.hidden) return;
-      video.loop = true;
-      video.onerror = fail;
-      video.src = `${camera.video}?t=${Math.floor(Date.now() / 300_000)}`;
-      return;
-    }
     const { default: Hls } = await import('hls.js/light');
     if (dead || hls || document.hidden) return;
     if (Hls.isSupported()) {
@@ -142,12 +135,11 @@ export function createFeed(camera, { onPolice = () => {}, scan = true, live = tr
     video.oncanplay = () => video.play().catch(() => {});
     video.onplaying = () => {
       clearTimeout(stallTimer);
-      if (clip) setState('Recent clip');
-      else setState('Live', true);
+      setState('Live', true);
       if (playing) return;
       playing = true;
       video.dataset.ready = '';
-      if (scan && !clip) startScan();
+      if (scan) startScan();
     };
     video.onwaiting = () => {
       clearTimeout(stallTimer);

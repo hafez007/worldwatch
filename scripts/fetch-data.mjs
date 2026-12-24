@@ -1,8 +1,10 @@
 // Snapshots the camera lists and satellite orbits into public/data.
-// Run by the deploy workflow on a schedule. If the main feeds are badly broken this exits
-// non-zero, the deploy stops, and the previously published site stays up.
+// Run by the deploy workflow on a schedule. If the main feeds are badly broken, or the
+// published lists cannot be read, this exits non-zero, the deploy stops, and the previously
+// published site stays up.
 import { mkdir, writeFile } from 'node:fs/promises';
-import { mergeSatellites, packSource } from './normalize.mjs';
+import { fileURLToPath } from 'node:url';
+import { mergeSatellites, mergeSource } from './normalize.mjs';
 import { SOURCES, usable } from './sources.mjs';
 
 const OUT = new URL('../public/data/', import.meta.url);
@@ -12,26 +14,29 @@ const MIN_CALTRANS = 500;
 const MIN_SATELLITES = 50;
 const SAMPLES = 8;
 
-async function request(url, headers = {}, attempts = 3) {
+async function request(url, attempts = 3) {
   for (let i = 1; ; i++) {
     try {
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(45_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch(url, { signal: AbortSignal.timeout(45_000) });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       return new Uint8Array(await res.arrayBuffer());
     } catch (err) {
-      if (i >= attempts) throw new Error(`${url}: ${err.message}`, { cause: err });
+      if (i >= attempts || err.status === 404) throw new Error(`${url}: ${err.message}`, { cause: err });
       await new Promise((r) => setTimeout(r, 2000 * i));
     }
   }
 }
-const cache = new Map(); // several sources share one list
-const get = {
-  text(url, headers, encoding = 'utf-8') {
-    if (!cache.has(url)) cache.set(url, request(url, headers).then((bytes) => new TextDecoder(encoding).decode(bytes)));
-    return cache.get(url);
-  },
-  json: async (url, headers, encoding) => JSON.parse(await get.text(url, headers, encoding)),
-};
+function cached() { // several sources share one list
+  const cache = new Map();
+  const get = {
+    text(url, encoding = 'utf-8') {
+      if (!cache.has(url)) cache.set(url, request(url).then((bytes) => new TextDecoder(encoding).decode(bytes)));
+      return cache.get(url);
+    },
+    json: async (url, encoding) => JSON.parse(await get.text(url, encoding)),
+  };
+  return get;
+}
 
 // Asks for a few pictures the way a visitor's browser would, to skip sources that
 // have moved, shut down, or do not allow their pictures on other sites.
@@ -52,38 +57,45 @@ async function works({ image, video }) {
   }
 }
 
-let previous = [];
-try {
-  previous = JSON.parse(new TextDecoder().decode(await request(`${SITE}/${REPO}/data/cameras.json`, {}, 1))).sources ?? [];
-} catch { /* first run, or an older format */ }
+const warn = (message) => console.log(`::warning::${message}`);
 
-async function build(source) {
+// Only a missing file means there is no earlier deploy. Guessing that after any other
+// failure would publish without the lists we may need to fall back on.
+async function loadPrevious() {
   try {
-    const seen = new Set();
-    const cameras = (await source.load(get))
-      .filter((c) => usable(c, source.box) && !seen.has(c.id) && seen.add(c.id))
-      .map((c) => ({ refresh: source.refresh, ...c }));
-    if (!cameras.length) throw new Error('no usable cameras');
-    if (source.browserOnly) { // its server turns scripts away, so there is nothing to sample
-      console.log(`${source.id}: ${cameras.length} cameras, not sampled`);
-      return packSource(source, cameras);
-    }
-    const step = Math.max(1, Math.floor(cameras.length / SAMPLES));
-    const results = await Promise.all(cameras.filter((_, i) => i % step === 0).slice(0, SAMPLES).map(works));
-    const good = results.filter((r) => r === 'ok').length;
-    const note = `${source.id}: ${cameras.length} cameras, ${good}/${results.length} samples ok`;
-    console.log(note, good === results.length ? '' : [...new Set(results.filter((r) => r !== 'ok'))].join('; '));
-    if (good * 4 < results.length) throw new Error('too few pictures load');
-    return packSource(source, cameras);
+    const { sources } = JSON.parse(new TextDecoder().decode(await request(`${SITE}/${REPO}/data/sources.json`)));
+    if (!Array.isArray(sources)) throw new Error('published sources.json has no sources');
+    return sources;
   } catch (err) {
-    const old = previous.find((p) => p.id === source.id);
-    console.warn(`WARN ${source.id}: ${err.message}. ${old ? 'Keeping the last good list.' : 'Left out.'}`);
-    return old;
+    if (err.cause?.status === 404) return [];
+    throw err;
   }
 }
 
+async function build(source, get, previous, now) {
+  let cameras = [];
+  try {
+    const seen = new Set();
+    cameras = (await source.load(get))
+      .filter((c) => usable(c, source.box) && !seen.has(c.id) && seen.add(c.id))
+      .map((c) => ({ refresh: source.refresh, ...c }));
+    if (cameras.length) {
+      const step = Math.max(1, Math.floor(cameras.length / SAMPLES));
+      const results = await Promise.all(cameras.filter((_, i) => i % step === 0).slice(0, SAMPLES).map(works));
+      const good = results.filter((r) => r === 'ok').length;
+      const note = `${source.id}: ${cameras.length} cameras, ${good}/${results.length} samples ok`;
+      console.log(note, good === results.length ? '' : [...new Set(results.filter((r) => r !== 'ok'))].join('; '));
+      if (good * 4 < results.length) throw new Error('too few pictures load');
+    }
+  } catch (err) {
+    cameras = [];
+    console.warn(`${source.id}: ${err.message}`);
+  }
+  return mergeSource(source, cameras, previous.find((p) => p.id === source.id), now, warn);
+}
+
 // CelesTrak asks clients to be gentle, so these go one at a time.
-async function loadSatellites() {
+async function loadSatellites(get) {
   const groups = [];
   for (const [kind, group] of [
     ['Space station', 'stations'],
@@ -97,13 +109,20 @@ async function loadSatellites() {
   return mergeSatellites(groups);
 }
 
-const [built, satellites] = await Promise.all([Promise.all(SOURCES.map(build)), loadSatellites()]);
-const sources = built.filter(Boolean);
-console.log(`${sources.reduce((n, s) => n + s.rows.length, 0)} cameras from ${sources.length} sources, ${satellites.length} satellites`);
-if ((sources.find((s) => s.id === 'caltrans')?.rows.length ?? 0) < MIN_CALTRANS) throw new Error('Too few Caltrans cameras; keeping the last deploy');
-if (satellites.length < MIN_SATELLITES) throw new Error('Too few satellites; keeping the last deploy');
+export async function main(out = OUT) {
+  const get = cached();
+  const now = new Date();
+  const previous = await loadPrevious();
+  const [built, satellites] = await Promise.all([Promise.all(SOURCES.map((s) => build(s, get, previous, now))), loadSatellites(get)]);
+  const sources = built.filter(Boolean);
+  console.log(`${sources.reduce((n, s) => n + s.rows.length, 0)} cameras from ${sources.length} sources, ${satellites.length} satellites`);
+  if ((sources.find((s) => s.id === 'caltrans')?.rows.length ?? 0) < MIN_CALTRANS) throw new Error('Too few Caltrans cameras; keeping the last deploy');
+  if (satellites.length < MIN_SATELLITES) throw new Error('Too few satellites; keeping the last deploy');
 
-const generated = new Date().toISOString();
-await mkdir(OUT, { recursive: true });
-await writeFile(new URL('cameras.json', OUT), JSON.stringify({ generated, sources }));
-await writeFile(new URL('satellites.json', OUT), JSON.stringify({ generated, satellites }));
+  const generated = now.toISOString();
+  await mkdir(out, { recursive: true });
+  await writeFile(new URL('sources.json', out), JSON.stringify({ generated, sources }));
+  await writeFile(new URL('satellites.json', out), JSON.stringify({ generated, satellites }));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

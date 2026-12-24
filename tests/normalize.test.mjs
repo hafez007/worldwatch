@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mergeSatellites, normalizeCaltrans } from '../scripts/normalize.mjs';
+import { clean, mergeSatellites, mergeSource, normalizeCaltrans } from '../scripts/normalize.mjs';
 
 const camera = (over = {}) => ({
   cctv: {
@@ -43,4 +43,21 @@ test('merges satellite groups without duplicates, first group wins', () => {
     { kind: 'Bright satellite', records: [iss, { NORAD_CAT_ID: 1 }] },
   ]);
   assert.deepEqual(merged, [{ kind: 'Space station', omm: iss }]);
+});
+
+test('a list that shrinks sharply is replaced by the previous one, links intact', () => {
+  const source = { id: 's', name: 'S', kind: 'road' };
+  const cameras = Array.from({ length: 10 }, (_, i) => ({ id: `s-${i}`, name: 'N', place: 'P', lat: 1, lon: 2, image: `https://x.test/${i}.jpg`, video: null, refresh: 60 }));
+  const now = new Date('2026-12-24T00:00:00Z');
+  const old = mergeSource(source, cameras, undefined, now);
+  const kept = mergeSource(source, cameras.slice(0, 6), old, new Date('2026-12-25T00:00:00Z'));
+  assert.deepEqual(kept.rows, old.rows);
+  assert.equal(kept.image, old.image);
+  assert.equal(kept.fetched, old.fetched);
+  assert.equal(mergeSource(source, cameras.slice(0, 7), old, now).rows.length, 7);
+  assert.equal(mergeSource(source, [], old, new Date('2027-01-01T00:00:00Z')), undefined);
+});
+
+test('entities encoded twice are decoded', () => {
+  assert.equal(clean('I-70 &amp;amp; SR 4 &amp; US 40 &amp;amp;#39;x'), "I-70 & SR 4 & US 40 'x");
 });

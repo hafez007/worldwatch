@@ -1,6 +1,6 @@
 # Worldwatch
 
-A 3D globe of public live data: California highway cameras, weather radar and satellites.
+A 3D globe of public live data: official cameras across the United States, California police incidents, weather radar and satellites.
 
 - Click a camera dot to watch it. Green dots have live video, amber dots a refreshing still.
 - **Add to wall** pins up to six cameras above the layer bar. **Save** keeps a camera in your saved list. Both stay in your browser. Phones play one wall camera live and show stills for the rest, to save memory.
@@ -32,7 +32,7 @@ npm run dev
 1. In the repository, open **Settings > Pages** and set **Source** to **GitHub Actions**.
 2. Push to `main`, or run the **Deploy** workflow by hand.
 
-On a free GitHub plan, Pages needs a public repository. The workflow also runs every six hours to refresh the data. If a feed is down, the deploy stops and the last good site stays up. GitHub pauses scheduled workflows after 60 days without activity in a public repository.
+On a free GitHub plan, Pages needs a public repository. The workflow also runs every six hours to refresh the data. If one camera feed fails or shrinks sharply, its last published list is kept for up to seven days, with a warning on the run. If Caltrans or the satellites are badly broken, or the published lists cannot be read, the deploy stops and the last good site stays up. GitHub pauses scheduled workflows after 60 days without activity in a public repository.
 
 To show live traffic speeds to every visitor, add a repository secret named `TOMTOM_KEY`. Anyone can then read that key from the site, so restrict it to your site's address if TomTom lets you.
 
@@ -40,9 +40,29 @@ The **CHP incidents** workflow runs every ten minutes, though GitHub often runs 
 
 ## Data
 
+Camera credits, as the site shows them:
+
+| Cameras | Credit | List from |
+| --- | --- | --- |
+| California roads | Caltrans | [Caltrans CWWP2](https://cwwp2.dot.ca.gov/) |
+| Rivers | U.S. Geological Survey | [USGS NIMS](https://api.waterdata.usgs.gov/nims/v0/cameras) |
+| Volcanoes | USGS Volcano Hazards Program | [VolcView](https://volcview.wr.usgs.gov/) |
+| Ocean buoys | NOAA National Data Buoy Center | [NDBC BuoyCAMs](https://www.ndbc.noaa.gov/buoycams.shtml) |
+| Washington roads | Washington State DOT | [WSDOT](https://wsdot.wa.gov/) |
+| Delaware roads | Delaware DOT | [DelDOT](https://deldot.gov/) |
+| Alabama roads | Alabama DOT, list by OpenTrafficCamMap | [OpenTrafficCamMap](https://github.com/AidanWelch/OpenTrafficCamMap) (list is MIT licensed) |
+| Hawaii roads | Hawaii DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
+| Indiana roads | Indiana DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
+| Kentucky roads | TRIMARC Kentucky, list by OpenTrafficCamMap | OpenTrafficCamMap |
+| Ohio roads | Ohio DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
+| Tennessee roads | Tennessee DOT, list by OpenTrafficCamMap | OpenTrafficCamMap |
+
+Buoy and volcano cameras outside the United States, its territories and its waters are left out. A source whose pictures do not load when the data is built falls back to its last published list, or is left out.
+
+Other layers:
+
 | Layer | Source |
 | --- | --- |
-| Cameras | [Caltrans CWWP2](https://cwwp2.dot.ca.gov/) |
 | Police incidents | [California Highway Patrol](https://cad.chp.ca.gov/) |
 | Road lines | Esri |
 | Live traffic speeds | [TomTom](https://developer.tomtom.com/), with your own key |
@@ -51,4 +71,4 @@ The **CHP incidents** workflow runs every ten minutes, though GitHub often runs 
 | Imagery and labels | Esri |
 | City lights | NASA GIBS |
 
-Only cameras that a public agency publishes on purpose belong here. To add a source, write a normalizer in `scripts/normalize.mjs` that returns the same camera fields and call it from `scripts/fetch-data.mjs`.
+Only cameras that a public agency publishes on purpose belong here. To add a source, add a parser and an entry to `scripts/sources.mjs`; the parser returns the same camera fields as the others.

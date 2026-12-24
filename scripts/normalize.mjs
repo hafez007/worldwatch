@@ -18,7 +18,7 @@ export const mediaUrl = (v) => {
   }
 };
 
-export const clean = (v) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'")
+export const clean = (v) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&(amp;)+/g, '&').replace(/&#39;|&apos;/g, "'")
   .replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
 
 // Rejects missing coordinates and typos that land far from where the source operates.
@@ -69,6 +69,45 @@ export function packSource({ id, name, kind, fit }, cameras) {
     id, name, kind, fit, image, video,
     rows: cameras.map((c) => [c.id, c.name, c.place, place(c.lat), place(c.lon), cut(c.image, image), cut(c.video, video), c.refresh ?? 120]),
   };
+}
+
+// The reverse of packSource's row format, for reusing an earlier list.
+const unpackRows = ({ image, video, rows }) => rows.map(([id, name, place, lat, lon, i, v, refresh]) =>
+  ({ id, name, place, lat, lon, image: i === 0 ? null : image + i, video: v === 0 ? null : video + v, refresh }));
+
+const KEEP_DAYS = 7;
+const MIN_SHARE = 0.7;
+
+// Packs a source's new cameras, falling back to the previous list for any part (an id
+// prefix) that came back much smaller. `fetched` dates the list and `kept` dates the parts
+// carried over, so an old list is dropped after a week instead of living for ever.
+export function mergeSource(source, fresh, old, now = new Date(), warn = () => {}) {
+  const before = old ? unpackRows(old) : [];
+  const cameras = [];
+  const kept = {};
+  for (const prefix of source.parts ?? ['']) {
+    const mine = fresh.filter((c) => c.id.startsWith(prefix));
+    const theirs = before.filter((c) => c.id.startsWith(prefix));
+    const label = prefix ? `${source.id} (${prefix})` : source.id;
+    if (mine.length && mine.length >= theirs.length * MIN_SHARE) {
+      cameras.push(...mine);
+      continue;
+    }
+    const date = old?.kept?.[prefix] ?? old?.fetched;
+    if (theirs.length && now - Date.parse(date) < KEEP_DAYS * 86_400_000) {
+      cameras.push(...theirs);
+      kept[prefix] = date;
+      warn(`${label}: ${mine.length} cameras now, ${theirs.length} before. Keeping the list from ${date}.`);
+    } else {
+      cameras.push(...mine);
+      if (!mine.length) warn(`${label}: no cameras. Left out.`);
+      else warn(`${label}: shrunk from ${theirs.length} to ${mine.length} cameras, and the old list is too old to keep.`);
+    }
+  }
+  if (!cameras.length) return undefined;
+  // A source with a single part is only as new as that part.
+  const fetched = kept[''] ?? now.toISOString();
+  return { ...packSource(source, cameras), fetched, ...(Object.keys(kept).length && { kept }) };
 }
 
 export function mergeSatellites(groups) {

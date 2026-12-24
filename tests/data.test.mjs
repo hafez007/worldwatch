@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { main } from '../scripts/fetch-data.mjs';
+import { dropDead, main } from '../scripts/fetch-data.mjs';
 
 const realTimeout = globalThis.setTimeout;
 const realFetch = globalThis.fetch;
@@ -95,4 +95,21 @@ test('an old list cannot satisfy the Caltrans minimum', async () => {
   const first = await run();
   assert.equal((await run({ previous: aged(first, 6), counts: down })).sources[0].rows.length, 1200);
   await assert.rejects(run({ previous: aged(first, 8), counts: down }), /Too few Caltrans/);
+});
+
+test('dead cameras are dropped, and doubtful ones stay', async () => {
+  const now = Date.now();
+  const modified = (days) => ({ 'last-modified': new Date(now - days * DAY).toUTCString() });
+  const answers = {
+    good: { headers: { etag: 'a', ...modified(0) } }, plain: {}, gone: { status: 404 }, busy: { status: 503 }, refused: { status: 403 },
+    old: { headers: modified(9) }, stream: { headers: modified(9) },
+    ...Object.fromEntries([1, 2, 3, 4].map((i) => [`card${i}`, { headers: { etag: 'same', ...modified(0) } }])),
+  };
+  globalThis.fetch = async (url) => new Response(null, answers[String(url).split('/').pop()]);
+  try {
+    const cams = Object.keys(answers).map((id) => ({ id, image: id === 'stream' ? null : `https://x.test/${id}`, video: id === 'stream' ? 'https://x.test/stream' : null }));
+    assert.deepEqual((await dropDead(cams, now)).map((c) => c.id), ['good', 'plain', 'busy', 'refused', 'stream']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

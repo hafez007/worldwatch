@@ -129,8 +129,8 @@ export const parseMore = {
 const IOWA = 'https://services.arcgis.com/8lRhdTsQyJpO52F1/arcgis/rest/services/Traffic_Cameras_View/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=json&resultRecordCount=1000';
 
 export const MORE_SOURCES = [
-  { id: 'nps', name: 'National Park Service', kind: 'nature', refresh: 600, load: async () => parseMore.parks() },
-  { id: 'glerl', name: 'NOAA Great Lakes Environmental Research Laboratory', kind: 'nature', refresh: 1800, load: async () => parseMore.greatLakes() },
+  { id: 'nps', checkAll: true, name: 'National Park Service', kind: 'nature', refresh: 600, load: async () => parseMore.parks() },
+  { id: 'glerl', checkAll: true, name: 'NOAA Great Lakes Environmental Research Laboratory', kind: 'nature', refresh: 1800, load: async () => parseMore.greatLakes() },
   {
     id: 'phenocam', name: 'PhenoCam Network, CC BY 4.0', kind: 'nature', refresh: 1800,
     async load(get) {
@@ -143,9 +143,9 @@ export const MORE_SOURCES = [
       return parseMore.phenocam({ results });
     },
   },
-  { id: 'austin', name: 'City of Austin, Texas, public domain', kind: 'road', refresh: 300, box: [30, -98.2, 30.7, -97.4], load: async (get) => parseMore.austin(await get.json('https://data.austintexas.gov/resource/b4k4-adkb.json?$limit=5000')) },
+  { id: 'austin', checkAll: true, name: 'City of Austin, Texas, public domain', kind: 'road', refresh: 300, box: [30, -98.2, 30.7, -97.4], load: async (get) => parseMore.austin(await get.json('https://data.austintexas.gov/resource/b4k4-adkb.json?$limit=5000')) },
   {
-    id: 'iowa', name: 'Iowa Department of Transportation, CC BY 4.0', kind: 'road', refresh: 300, box: [40.3, -96.7, 43.6, -90.1],
+    id: 'iowa', checkAll: true, name: 'Iowa Department of Transportation, CC BY 4.0', kind: 'road', refresh: 300, box: [40.3, -96.7, 43.6, -90.1],
     async load(get) {
       const features = [];
       for (let offset = 0; offset < 10_000;) {

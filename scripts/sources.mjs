@@ -107,7 +107,7 @@ export const SOURCES = [
   { id: 'wa', name: 'Washington State DOT', kind: 'road', refresh: 300, box: [45, -125, 49.5, -116.5], load: async (get) => parse.washington(await get.json('https://data.wsdot.wa.gov/travelcenter/Cameras.json', 'windows-1252')) },
   { id: 'de', name: 'Delaware DOT', kind: 'road', box: [38, -76, 40, -74.9], load: async (get) => parse.delaware(await get.json('https://tmc.deldot.gov/json/videocamera.json')) },
   ...Object.entries(STATES).map(([state, [id, name]]) => ({
-    id, name: `${name}, list by OpenTrafficCamMap`, kind: 'road', refresh: 120, box: US,
+    id, name: `${name}, list by OpenTrafficCamMap`, kind: 'road', refresh: 120, box: US, checkAll: id === 'hi' || id === 'tn',
     load: async (get) => parseOpenTraffic((await get.json(OPEN_TRAFFIC))[state] ?? {}, id, state),
   })),
 ];

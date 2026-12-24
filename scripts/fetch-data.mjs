@@ -13,6 +13,8 @@ const SITE = `https://${OWNER}.github.io`;
 const MIN_CALTRANS = 500;
 const MIN_SATELLITES = 50;
 const SAMPLES = 8;
+const HEADERS = { Referer: `${SITE}/`, Origin: SITE, 'User-Agent': 'Mozilla/5.0 (compatible; worldwatch)' };
+const STALE = 3 * 24 * 60 * 60_000;
 
 async function request(url, attempts = 3) {
   for (let i = 1; ; i++) {
@@ -44,7 +46,7 @@ async function works({ image, video }) {
   const url = image ?? video;
   try {
     const res = await fetch(url, {
-      headers: { Referer: `${SITE}/`, Origin: SITE, 'User-Agent': 'Mozilla/5.0 (compatible; worldwatch)' },
+      headers: HEADERS,
       signal: AbortSignal.timeout(15_000),
     });
     await res.body?.cancel();
@@ -55,6 +57,30 @@ async function works({ image, video }) {
   } catch (err) {
     return String(err.cause?.code || err.cause?.message || err.name);
   }
+}
+
+// For sources whose lists keep cameras that stopped: asks about every one and drops missing
+// files, pictures older than three days, and the same "unavailable" card served for many cameras.
+// Timeouts, server errors and refusals (often "too many requests") prove nothing about one
+// camera, so those stay.
+export async function dropDead(cameras, now) {
+  const facts = new Map();
+  const queue = [...cameras];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let c = queue.shift(); c; c = queue.shift()) {
+      try {
+        const res = await fetch(c.image ?? c.video, { method: c.image ? 'HEAD' : 'GET', headers: HEADERS, signal: AbortSignal.timeout(10_000) });
+        await res.body?.cancel();
+        facts.set(c, { status: res.status, etag: c.image ? res.headers.get('etag') : null, date: c.image ? Date.parse(res.headers.get('last-modified')) : NaN });
+      } catch { /* unknown */ }
+    }
+  }));
+  const copies = new Map();
+  for (const { etag } of facts.values()) if (etag) copies.set(etag, (copies.get(etag) ?? 0) + 1);
+  return cameras.filter((c) => {
+    const f = facts.get(c);
+    return !f || !([404, 410].includes(f.status) || now - f.date > STALE || copies.get(f.etag) > 3);
+  });
 }
 
 const warn = (message) => console.log(`::warning::${message}`);
@@ -86,6 +112,11 @@ async function build(source, get, previous, now) {
       const note = `${source.id}: ${cameras.length} cameras, ${good}/${results.length} samples ok`;
       console.log(note, good === results.length ? '' : [...new Set(results.filter((r) => r !== 'ok'))].join('; '));
       if (good * 4 < results.length) throw new Error('too few pictures load');
+    }
+    if (source.checkAll) {
+      const listed = cameras.length;
+      cameras = await dropDead(cameras, now);
+      console.log(`${source.id}: dropped ${listed - cameras.length} dead of ${listed}`);
     }
   } catch (err) {
     cameras = [];
